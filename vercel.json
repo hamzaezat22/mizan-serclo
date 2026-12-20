@@ -4,7 +4,12 @@
     {
       "src": "api/index.js",
       "use": "@vercel/node",
-      "config": { "includeFiles": ["lib/**"], "maxDuration": 30 }
+      "config": {
+        "includeFiles": [
+          "lib/**"
+        ],
+        "maxDuration": 60
+      }
     }
   ],
   "rewrites": [
@@ -14,6 +19,9 @@
     }
   ],
   "crons": [
-    { "path": "/api/cron/reminders", "schedule": "0 8 * * *" }
+    {
+      "path": "/api/cron/reminders",
+      "schedule": "0 8 * * *"
+    }
   ]
 }

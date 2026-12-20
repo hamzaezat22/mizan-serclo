@@ -226,6 +226,22 @@ const numOr0 = v => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
 const READ_OPS = new Set(['reports.periodComparison.get', 'reports.daySummary.get', 'vehicle.loadProfit.list', 'master.statement.unified', 'master.statement.customer', 'master.customer.list', 'master.supplier.list', 'reports.trialBalance.get', 'reports.ifrs.get', 'deleted.list', 'reports.zeroPrice.list', 'reports.shiftHistory.list', 'shift.variance.list', 'archive.list', 'settings.eta.get', 'settlements.aging.list', 'settings.summary.get', 'ai.status.get', 'dashboard.profits.get', 'notifications.list', 'postingRules.list']);
 const PRIV_ACTIONS = new Set(['DELETE_INVOICE', 'DELETE_COLLECTION', 'DELETE_EXPENSE', 'EDIT_INVOICE', 'SETTLE_VEHICLE', 'ADD_CUSTOMER', 'ADD_SUPPLIER', 'SHOP_VAT']);
 
+/**
+ * وكالة معروفة لمفتاح التفعيل: نفس شرط requireKnownAgencyKey، وكمان أي وكالة ليها سجل ترخيص
+ * (license_info / license_activation). فيه وكالات اتسجلت قبل ما keyidx يتكتب، وكانت بتترفض هنا
+ * رغم إن ليها تراخيص — والشرط ده مش بيفتح باب: مفيش مفتاح بيتطلّع غير لو فيه paid_machine مسجّل.
+ */
+async function knownAgencyOrLicensed(agencyKey) {
+    if (await requireKnownAgencyKey(agencyKey)) return true;
+    try {
+        if (await redis.get(`license_info:${agencyKey}`)) return true;
+        if (await redis.get(`license_activation:${agencyKey}`)) return true;
+    } catch (err) {
+        return false;
+    }
+    return false;
+}
+
 async function requireKnownAgencyKey(agencyKey) {
     if (!agencyKey || agencyKey.length > 200) return false;
     const owner = await redis.get(`keyidx:${agencyKey}`);
@@ -544,12 +560,18 @@ const shell = (title, body, script = '') => `<!DOCTYPE html>
 const licenceAdmin = require('../lib/licence-admin');
 // طلبات تجديد الترخيص: مسار مستقل عن بوابة الترخيص (العميل المقفول لازم يقدر يطلب ويصدّر بياناته).
 const renewal = require('../lib/renewal').create({ redis });
+const paymob = require('../lib/paymob').create({});
+const activationSigner = require('../lib/activation-signer');
 
 /** هل الطلب جايب رمز الإدارة الصح؟ (نفس ADMIN_TOKEN بتاع لوحة المطوّر) */
 function adminTokenOk(req) {
     const expected = String(process.env.ADMIN_TOKEN || '');
     if (!expected) return false;
-    const got = String(req.headers['authorization'] || '').replace(/^Bearer\s+/i, '');
+    // الرمز بييجي Bearer من لوحة المطوّر، أو X-Admin-Token من تبويب الإدارة جوه /account
+    // (لأن Authorization هناك محجوز لجلسة الحساب).
+    const fromBearer = String(req.headers['authorization'] || '').replace(/^Bearer\s+/i, '');
+    const fromHeader = String(req.headers['x-admin-token'] || '');
+    const got = fromBearer || fromHeader;
     if (!got || got.length !== expected.length) return false;
     try {
         return crypto.timingSafeEqual(Buffer.from(got), Buffer.from(expected));
@@ -572,7 +594,20 @@ async function pushAudit(actor, action, target, detail) {
 }
 
 const billing = require('../lib/billing').create({
-    redis, sendJson, sendHtml, readJson, hashPassword, esc, shell, rateLimit, normalizePhone, sendWhatsApp, waEnabled
+    redis, sendJson, sendHtml, readJson, hashPassword, esc, shell, rateLimit, normalizePhone, sendWhatsApp, waEnabled,
+    // صفحة /account بتعرض تراخيص الوكالة (كمبيوتر/موبايل) — الوحدة نفسها بتتعمل تحت، فالمرجع بيتقرأ وقت الطلب.
+    licencesOf: key => licensing.devicesOf(key),
+    // تبويب الإدارة في /account: نفس سلطة لوحة المطوّر، من هيدر X-Admin-Token.
+    isAdminRequest: req => {
+        const expected = String(process.env.ADMIN_TOKEN || '');
+        const got = String((req && req.headers && req.headers['x-admin-token']) || '');
+        if (!expected || !got || got.length !== expected.length) return false;
+        try {
+            return crypto.timingSafeEqual(Buffer.from(got), Buffer.from(expected));
+        } catch (err) {
+            return false;
+        }
+    }
 });
 const { gateAgency, payRequired, redirect } = billing;
 const liveSync = require('../lib/sync').create({ redis, sendJson, readJson, requireKnownAgencyKey });
@@ -603,7 +638,9 @@ const backups = require('../lib/backups').create({
 // من باقة أقل. المفتاح العام بيتقرا من license_public.xml جنب السيرفر (نفس البصمة المثبتة).
 // شروط الاستخدام: نص واحد (terms_ar.txt) للكمبيوتر والويب والموبايل، وقبول مرة واحدة لكل وكالة.
 const terms = require('../lib/terms').create({ redis });
-const licensing = require('../lib/licensing').create({
+const licensingModule = require('../lib/licensing');
+const parseLicense = licensingModule.parseLicense;
+const licensing = licensingModule.create({
     redis,
     sendHtml,
     agencyKeyOf: (req, query) => {
@@ -861,13 +898,21 @@ module.exports = async (req, res) => {
 
             // التفعيل بيرجّع الترخيص شغال على السيرفر فورًا (الويب والموبايل). الكمبيوتر محتاج مفتاح
             // جديد من أداة الترخيص لأن تاريخ الانتهاء موقّع جوه المفتاح نفسه.
+            let extended = null;
             if (action === 'approve') {
                 await licensing.setDisabled(decided.request.agency_key, false, 'admin');
+
+                // التجديد بالمدة: المدة اللي المطور بيحددها بتتضاف على المتبقي (قرار ١٩ ديسمبر).
+                // لو ما حددهاش، بنستخدم اللي في الطلب، وإلا ١٢ شهر.
+                const months = Math.max(1, Number(db.months || decided.request.months || 12) || 12);
+                extended = await licensing.extendActivation(decided.request.agency_key, months);
+                await pushAudit('admin', 'licence_extend', decided.request.agency_key,
+                    'تجديد ' + months + ' شهر — الانتهاء الجديد: ' + extended.expiry);
             }
 
             await pushAudit('admin', action === 'approve' ? 'renewal_approve' : 'renewal_reject', decided.request.agency_key,
                 (decided.request.agency_name || '') + ' — الطلب ' + id + (db.reason ? ' — ' + db.reason : ''));
-            return sendJson(res, 200, { success: true, request: decided.request });
+            return sendJson(res, 200, { success: true, request: decided.request, activation: extended });
         }
 
         // مبلغ التجديد لوكالة (من لوحة المطوّر).
@@ -905,6 +950,33 @@ module.exports = async (req, res) => {
             await pushAudit('admin', disabled ? 'licence_disable' : 'licence_enable', agency_key,
                 (disabled ? 'إيقاف ترخيص' : 'تشغيل ترخيص') + ' — ' + by);
             return sendJson(res, 200, { success: true, agency_key, disabled: rec.disabled, by: rec.by, at: rec.at });
+        }
+
+        // إيقاف/تشغيل جهاز بعينه من تبويب الإدارة. نفس رمز الإدارة.
+        // الإيقاف بيتنفّذ عند تسجيل الترخيص (register) لأن ده المكان الوحيد اللي السيرفر بيعرف فيه
+        // الجهاز بالظبط؛ الجلسات المفتوحة بتقفل أول ما الجهاز يسجّل/يتحقق تاني.
+        if (pathname === '/api/admin/licences/device' && req.method === 'POST') {
+            if (!adminTokenOk(req)) {
+                return sendJson(res, 401, { success: false, message: 'unauthorized' });
+            }
+
+            let db = {};
+            try { db = await readJson(req); } catch (err) { return sendJson(res, 400, { success: false, message: 'جسم الطلب غير صالح.' }); }
+            const agency_key = String(db.agency_key || '').trim();
+            const machine_id = String(db.machine_id || '').trim();
+            const disabled = db.disabled === true || db.disabled === 'true';
+            if (!agency_key || !machine_id) {
+                return sendJson(res, 400, { success: false, message: 'كود الوكالة وكود الجهاز مطلوبين.' });
+            }
+            if (!(await requireKnownAgencyKey(agency_key))) {
+                return sendJson(res, 401, { success: false, message: 'كود الوكالة غير معروف.' });
+            }
+
+            const by = String(db.by || 'admin').slice(0, 80);
+            const rec = await licensing.setDeviceDisabled(agency_key, machine_id, disabled, by);
+            await pushAudit('admin', disabled ? 'device_disable' : 'device_enable', agency_key,
+                (disabled ? 'إيقاف جهاز ' : 'تشغيل جهاز ') + machine_id + ' — ' + by);
+            return sendJson(res, 200, { success: true, agency_key, machine_id, disabled: rec.disabled, by: rec.by, at: rec.at });
         }
 
         if (await billing.handle(req, res, pathname, query)) return;
@@ -1335,7 +1407,7 @@ th { background: #5A0817; color: white; }
                 return sendJson(res, 403, licensing.disabledPayload(beforeRegister));
             }
 
-            const reg = await licensing.register(agency_key, license_key);
+            const reg = await licensing.register(agency_key, license_key, { platform: b.platform, device_name: b.device_name });
             if (!reg.ok) {
                 return sendJson(res, 403, { success: false, code: reg.reason, message: reg.message });
             }
@@ -1397,7 +1469,7 @@ th { background: #5A0817; color: white; }
                 pay: {
                     vodafone: String((methods.vodafone && methods.vodafone.details) || ''),
                     instapay: String((methods.instapay && methods.instapay.details) || ''),
-                    card_enabled: !!(process.env.MIZAN_CARD_PROVIDER && process.env.MIZAN_CARD_API_KEY)
+                    card_enabled: paymob.ready()
                 },
                 support: { phone: renewal.SUPPORT_PHONE, whatsapp: renewal.SUPPORT_WHATSAPP_URL }
             });
@@ -1426,10 +1498,10 @@ th { background: #5A0817; color: white; }
         }
 
         // بوابة الكارت: المكان جاهز، والمفاتيح من متغيرات البيئة. مش مفعّلة لحد ما يبقى فيه حساب تاجر.
+        // الدفع بالكارت (Paymob): بيجهّز عملية دفع حقيقية لطلب تجديد موجود.
+        // الـAPI key والـHMAC secret بيقعدوا على السيرفر بس — اللي بيروح للمتصفح هو payment_token.
         if (pathname === '/api/renewal/card/intent' && req.method === 'POST') {
-            const provider = String(process.env.MIZAN_CARD_PROVIDER || '').trim();
-            const apiKey = String(process.env.MIZAN_CARD_API_KEY || '').trim();
-            if (!provider || !apiKey) {
+            if (!paymob.ready()) {
                 return sendJson(res, 501, {
                     success: false,
                     code: 'card_not_enabled',
@@ -1437,11 +1509,142 @@ th { background: #5A0817; color: white; }
                 });
             }
 
-            return sendJson(res, 501, {
-                success: false,
-                code: 'card_not_implemented',
-                message: 'المفاتيح موجودة بس الربط نفسه لسه ما اتعملش. استخدم فودافون كاش أو إنستاباي.'
+            let db = {};
+            try { db = await readJson(req); } catch (err) { return sendJson(res, 400, { success: false, message: 'جسم الطلب غير صالح.' }); }
+
+            const requestId = String(db.request_id || db.id || '').trim();
+            const months = Math.max(1, Math.min(60, Number(db.months || 12) || 12));
+            const items = await renewal.list(200);
+            const rec = items.find(x => x && x.id === requestId);
+            if (!rec) return sendJson(res, 404, { success: false, message: 'الطلب مش موجود — ابعت طلب تجديد الأول.' });
+            if (rec.status === 'approved') return sendJson(res, 409, { success: false, message: 'الطلب ده متفعّل بالفعل.' });
+
+            // المبلغ = سعر الوكالة السنوي × (المدة ÷ ١٢). الطلبات القديمة اللي اتسجلت قبل القاعدة
+            // مفيهاش yearly، فبنعتبر amount بتاعها هو السعر السنوي (قرار محتاج تأكيد — انظر التقرير).
+            const yearly = Number(rec.yearly || rec.amount || 0);
+            const amountCents = renewal.centsFor(yearly, months);
+            const amount = amountCents / 100;
+            if (!(amountCents > 0)) {
+                return sendJson(res, 400, { success: false, code: 'no_amount', message: 'مبلغ التجديد مش محدد للوكالة دي. كلّم المطور على ' + renewal.SUPPORT_PHONE + '.' });
+            }
+            const out = await paymob.startPayment({ amount_cents: amountCents, merchant_order_id: rec.id });
+            if (!out.ok) {
+                await pushAudit('client:' + rec.agency_key, 'paymob_intent_failed', rec.agency_key, rec.id + ' — ' + out.code);
+                return sendJson(res, 502, { success: false, code: out.code, message: out.message });
+            }
+
+            await redis.set('paymob_pay:' + rec.id, {
+                request_id: rec.id,
+                agency_key: rec.agency_key,
+                agency_name: rec.agency_name || '',
+                months,
+                yearly,
+                amount,
+                amount_cents: amountCents,
+                currency: paymob.currency(),
+                order_id: out.order_id,
+                status: 'pending',
+                at: new Date().toISOString()
             });
+            await pushAudit('client:' + rec.agency_key, 'paymob_intent', rec.agency_key,
+                'طلب ' + rec.id + ' — ' + amount + ' جنيه / ' + months + ' شهر');
+
+            return sendJson(res, 200, {
+                success: true,
+                ok: true,
+                id: rec.id,
+                months,
+                amount,
+                iframe: !!out.url,
+                url: out.url || null,
+                post_url: out.post_url || null,
+                payment_token: out.url ? null : out.payment_token
+            });
+        }
+
+        // رد Paymob بعد الدفع. ما بنفعّلش حاجة غير بعد: HMAC صحيح + success + مبلغ مطابق + مش متكرر.
+        if (pathname === '/api/renewal/paymob/callback') {
+            let body = {};
+            if (req.method === 'POST') { try { body = await readJson(req); } catch (err) { body = {}; } }
+            let obj = body && body.obj;
+            if (typeof obj === 'string') { try { obj = JSON.parse(obj); } catch (err) { obj = null; } }
+            if (!obj && query && query.obj) { try { obj = JSON.parse(String(query.obj)); } catch (err) { obj = null; } }
+            const hmac = String((query && query.hmac) || (body && body.hmac) || req.headers['x-paymob-hmac'] || '');
+            const merchantOrderId = obj && obj.order ? String(obj.order.merchant_order_id || '') : '';
+
+            const verdict = paymob.verifyCallback(obj, hmac, null);
+            if (!verdict.ok) {
+                await pushAudit('paymob', 'paymob_callback_reject', merchantOrderId || '-',
+                    verdict.code + ' — معاملة ' + String((obj && obj.id) || '-'));
+                return sendJson(res, verdict.code === 'bad_hmac' ? 401 : 400, { success: false, code: verdict.code });
+            }
+
+            const rec = merchantOrderId ? await redis.get('paymob_pay:' + merchantOrderId) : null;
+            if (!rec) {
+                await pushAudit('paymob', 'paymob_callback_unknown', merchantOrderId || '-', 'مفيش طلب دفع مطابق');
+                return sendJson(res, 404, { success: false, code: 'unknown_order' });
+            }
+
+            if (Number(obj.amount_cents) !== Number(rec.amount_cents) || String(obj.currency || '').toUpperCase() !== String(rec.currency || 'EGP').toUpperCase()) {
+                await pushAudit('paymob', 'paymob_callback_mismatch', rec.agency_key, 'المبلغ/العملة مش مطابقين للطلب ' + rec.request_id);
+                return sendJson(res, 400, { success: false, code: 'amount_mismatch' });
+            }
+
+            if (rec.status === 'paid') return sendJson(res, 200, { success: true, duplicate: true, request_id: rec.request_id });
+
+            // قفل منع التكرار: نفس رقم المعاملة مرتين = مرة واحدة بس.
+            const first = await redis.hsetnx('paymob_txn', String(obj.id), JSON.stringify({ at: new Date().toISOString(), order: merchantOrderId }));
+            if (!first) return sendJson(res, 200, { success: true, duplicate: true, request_id: rec.request_id });
+
+            const decided = await renewal.decide(rec.request_id, 'approve', 'paymob', 'دفع كارت — معاملة ' + obj.id);
+            await licensing.setDisabled(rec.agency_key, false, 'paymob');
+            const extended = await licensing.extendActivation(rec.agency_key, rec.months);
+
+            // الجهاز اللي دفع: بنسجّل إنه مدفوع عشان السيرفر يطلّعله مفتاحه الموقّع بعد كده.
+            const paidMachine = String((decided && decided.request && decided.request.machine_id) || '').trim();
+            if (paidMachine) {
+                await redis.set('paid_machine:' + rec.agency_key + ':' + paidMachine, {
+                    machine_id: paidMachine,
+                    agency_key: rec.agency_key,
+                    agency_name: (decided.request && decided.request.agency_name) || rec.agency_name || '',
+                    expiry: extended && extended.expiry ? extended.expiry : '',
+                    months: rec.months,
+                    request_id: rec.request_id,
+                    txn_id: obj.id,
+                    at: new Date().toISOString()
+                });
+            }
+
+            rec.status = 'paid';
+            rec.txn_id = obj.id;
+            rec.paid_at = new Date().toISOString();
+            await redis.set('paymob_pay:' + rec.request_id, rec);
+            await pushAudit('paymob', 'licence_extend', rec.agency_key,
+                'كارت: ' + rec.months + ' شهر — الانتهاء ' + extended.expiry);
+
+            return sendJson(res, 200, { success: true, request_id: rec.request_id, expiry: extended.expiry, months: rec.months });
+        }
+
+        // صفحة الرجوع بعد الدفع: بتقول للعميل النتيجة وبترجّعه على تراخيصه.
+        if (pathname === '/renewal/return' && req.method === 'GET') {
+            const okPaid = String((query && query.success) || '').toLowerCase() === 'true';
+            const html = '<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">'
+                + '<meta name="viewport" content="width=device-width,initial-scale=1">'
+                + '<title>نتيجة الدفع — ميزان</title>'
+                + '<style>body{font-family:system-ui,"Segoe UI",Tahoma,sans-serif;background:#F7F3EE;margin:0;padding:40px 16px;color:#2b2b2b}'
+                + '.card{max-width:520px;margin:0 auto;background:#fff;border-radius:14px;padding:28px;box-shadow:0 8px 24px rgba(0,0,0,.08);text-align:center}'
+                + 'h1{font-size:20px;margin:0 0 10px}p{line-height:1.8;color:#555}'
+                + 'a.btn{display:inline-block;margin-top:18px;background:#5A0817;color:#fff;text-decoration:none;padding:12px 22px;border-radius:10px;font-weight:bold}'
+                + '.ok{color:#15803D}.no{color:#B91C1C}</style></head><body><div class="card">'
+                + (okPaid
+                    ? '<h1 class="ok">✔ تم استلام الدفع</h1><p>الترخيص بيتفعّل تلقائيًا على السيرفر خلال لحظات. لو الشاشة عندك لسه مقفولة، اقفل البرنامج وافتحه تاني.</p>'
+                    : '<h1 class="no">الدفع لم يكتمل</h1><p>لو المبلغ اتخصم من الكارت، ابعتلنا رقم العملية على واتساب المطور وهنراجعه فورًا.</p>')
+                + '<p>لو محتاج مساعدة: <b>' + renewal.SUPPORT_PHONE + '</b></p>'
+                + '<a class="btn" href="/account">الرجوع إلى تراخيصي</a></div></body></html>';
+            res.statusCode = 200;
+            res.setHeader('Content-Type', 'text/html; charset=utf-8');
+            res.setHeader('Cache-Control', 'no-store');
+            return res.end(html);
         }
 
         // أرقام الدعم: الشاشات المقفولة بتعرضها لو النت مقطوع.
@@ -1458,7 +1661,7 @@ th { background: #5A0817; color: white; }
                 pay: {
                     vodafone: String((methods.vodafone && methods.vodafone.details) || ''),
                     instapay: String((methods.instapay && methods.instapay.details) || ''),
-                    card_enabled: !!(process.env.MIZAN_CARD_PROVIDER && process.env.MIZAN_CARD_API_KEY)
+                    card_enabled: paymob.ready()
                 }
             });
         }
@@ -1484,6 +1687,88 @@ th { background: #5A0817; color: white; }
                 expired: !!clock.expired,
                 expiry: String(clock.expiry || '')
             });
+        }
+
+        // تسجيل وكالة من أول تفعيل بمفتاح من الكيجن. الشرط الوحيد: المفتاح لازم يتوقّع صح
+        // بالمفتاح العام اللي السيرفر شايله — كود مزوّر ما يقدرش يسجّل وكالة ولا يفتح دفع.
+        if (pathname === '/api/license/bootstrap' && req.method === 'POST') {
+            let b = {};
+            try { b = await readJson(req); } catch (err) { return sendJson(res, 400, { success: false, message: 'جسم الطلب غير صالح.' }); }
+
+            const agency_key = String(b.agency_key || b.key || req.headers['x-api-key'] || '').trim();
+            const license_key = String(b.license_key || b.license || '').trim();
+            const machine_id = String(b.machine_id || '').trim();
+            const platform = String(b.platform || 'desktop').trim().toLowerCase();
+            if (!agency_key || !license_key) {
+                return sendJson(res, 400, { success: false, message: 'لازم كود الوكالة ومفتاح الترخيص.' });
+            }
+
+            if (agency_key.length > 200) return sendJson(res, 400, { success: false, message: 'كود الوكالة غير صالح.' });
+
+            const parsed = parseLicense(license_key);
+            if (!parsed.ok) {
+                await pushAudit('bootstrap', 'licence_bootstrap_rejected', agency_key, 'توقيع غير صالح: ' + parsed.reason);
+                return sendJson(res, 401, { success: false, code: 'bad_signature', message: 'مفتاح الترخيص غير صالح — التوقيع مش متحقق.' });
+            }
+
+            const payload = parsed.payload || {};
+            const keyMachine = String(payload.MachineId || '').trim();
+            if (keyMachine && machine_id && keyMachine.toLowerCase() !== machine_id.toLowerCase()) {
+                return sendJson(res, 409, { success: false, code: 'machine_mismatch', message: 'المفتاح مش بتاع الجهاز ده.' });
+            }
+
+            const already = await requireKnownAgencyKey(agency_key);
+            if (!already) {
+                const previous = (await redis.get(`agency:${agency_key}`)) || {};
+                await redis.set(`agency:${agency_key}`, Object.assign({}, previous, {
+                    agency_name: String(payload.ClientName || previous.agency_name || 'وكالة ميزان'),
+                    bootstrapped_at: new Date().toISOString(),
+                    bootstrapped_by: platform,
+                    logical_date: previous.logical_date || cairoToday()
+                }));
+            }
+
+            let reg = null;
+            try {
+                reg = await licensing.register(agency_key, license_key, { platform, device_name: String(b.device_name || '') });
+            } catch (err) {
+                return sendJson(res, 500, { success: false, message: 'تعذّر تسجيل الترخيص.' });
+            }
+
+            await pushAudit('bootstrap', 'licence_bootstrap', agency_key,
+                (already ? 'وكالة معروفة — ' : 'أول تسجيل — ') + (payload.ClientName || '') + ' / ' + platform);
+            return sendJson(res, 200, { success: true, registered: !already, licence: reg });
+        }
+
+        // مفتاح التفعيل بعد الدفع: السيرفر بيوقّع مفتاح الجهاز اللي دفع (بمفتاح توقيع بتاعه،
+        // غير مفتاح صاحب البرنامج المحلي). البرنامج بيسأل هنا بعد الدفع ويحفظ المفتاح ويفتح.
+        if (pathname === '/api/license/activation' && req.method === 'GET') {
+            const agency_key = String(query.key || query.agency_key || req.headers['x-api-key'] || '').trim();
+            const machine_id = String(query.machine_id || query.machine || '').trim();
+            if (!agency_key || !machine_id) return sendJson(res, 400, { success: false, message: 'لازم كود الوكالة وكود الجهاز.' });
+            if (!(await knownAgencyOrLicensed(agency_key))) {
+                return sendJson(res, 401, { success: false, message: 'كود الوكالة غير معروف أو غير مصرح.' });
+            }
+
+            const paid = await redis.get('paid_machine:' + agency_key + ':' + machine_id);
+            if (!paid) return sendJson(res, 404, { success: false, code: 'not_paid', message: 'مفيش دفع مسجل للجهاز ده.' });
+            if (!activationSigner.ready()) return sendJson(res, 501, { success: false, code: 'signer_not_ready', message: 'توقيع المفاتيح على السيرفر مش مضبوط.' });
+
+            let key = '';
+            try {
+                key = activationSigner.sign({
+                    machine_id,
+                    client_name: paid.agency_name || '',
+                    type: 'TRIAL',
+                    expiry: String(paid.expiry || ''),
+                    months: 0
+                });
+            } catch (err) {
+                return sendJson(res, 500, { success: false, message: 'تعذّر توليد المفتاح.' });
+            }
+
+            await pushAudit('device:' + machine_id, 'activation_key_issued', agency_key, 'مفتاح بعد دفع — ينتهي ' + paid.expiry);
+            return sendJson(res, 200, { success: true, key, expiry: String(paid.expiry || ''), machine_id });
         }
 
         // تنبيه تلاعب بالساعة من جهاز: بيتحفظ على الوكالة (عدد + آخر مرة) وبيتسجل في السجل العام.
@@ -1534,6 +1819,18 @@ th { background: #5A0817; color: white; }
             const previousAgency = (await redis.get(`agency:${agency_key}`)) || {};
             const mergedSettings = mergeSettings(previousAgency.settings, body.settings);
 
+            // حارس قوايم الأطراف: نسخة قديمة من الكمبيوتر أو لقطة جزئية ما بتمسحش العملاء والموردين
+            // اللي في السحابة. اللقطة السليمة من الكمبيوتر بتبعت القايمتين دايماً، فوصولهم فاضيين
+            // معناه إن الرفع ناقص — مش إن المحل بقى بلا عملاء. (المزامنة نفسها ما بتقفش.)
+            const prevCustomers = Array.isArray(previousAgency.customers) ? previousAgency.customers : [];
+            const prevSuppliers = Array.isArray(previousAgency.suppliers) ? previousAgency.suppliers : [];
+            const partiesKept = [];
+            const partiesOf = (incoming, prev, label) => {
+                if (Array.isArray(incoming) && incoming.length) return incoming;
+                if (prev.length) { partiesKept.push(label + '=' + prev.length); return prev; }
+                return Array.isArray(incoming) ? incoming : [];
+            };
+
             await redis.set(`agency:${agency_key}`, {
                 agency_name: body.agency_name || (user ? user.agency_name : "وكالة ميزان"),
                 last_sync: new Date().toISOString(),
@@ -1548,8 +1845,9 @@ th { background: #5A0817; color: white; }
                     crates_in_market: body.crates_in_market || 0
                 },
                 users: body.users || [],
-                customers: body.customers || [],
-                suppliers: body.suppliers || [],
+                customers: partiesOf(body.customers, prevCustomers, 'customers'),
+                suppliers: partiesOf(body.suppliers, prevSuppliers, 'suppliers'),
+                ...(partiesKept.length ? { parties_kept_at: new Date().toISOString(), parties_kept: partiesKept.join(' ') } : {}),
                 items: body.items || [],
                 grades: body.grades || [],
                 crate_types: body.crate_types || [],
@@ -2932,6 +3230,39 @@ document.getElementById('go').onclick=load; load();
             return sendJson(res, 200, { success: true, version: v });
         }
 
+        // تحميل ملف التحديث: راوت عام على دوميننا، بيقرا الملف من التخزين بالتوكن (المخزن خاص) ويرجّعه.
+        // كل المنصات (ديسك توب/هاتف) بتمر من هنا، فمفيش حاجة لرابط تخزين عام، والبصمة والتوقيع زي ما هما.
+        if (pathname === '/api/update/download' && req.method === 'GET') {
+            const plat = String(query.platform || 'desktop').toLowerCase() === 'android' ? 'android' : 'desktop';
+            let cur = null;
+            try { cur = await billing.getUpdateInfo(plat); } catch (e) { cur = null; }
+            if (!cur) return sendJson(res, 404, { success: false, message: 'مفيش إصدار منشور للتحميل.' });
+            const src = String(cur.source_url || '');
+            if (!src) {
+                // إصدار قديم برابط خارجي مباشر: بنحوّل عليه زي الأول.
+                if (cur.download_url) { res.statusCode = 302; res.setHeader('Location', cur.download_url); return res.end(); }
+                return sendJson(res, 404, { success: false, message: 'مفيش ملف للإصدار ده.' });
+            }
+            try {
+                const mod = require('@vercel/blob');
+                const acc = String(process.env.BLOB_ACCESS || 'private').toLowerCase() === 'public' ? 'public' : 'private';
+                const got = await mod.get(src, { access: acc, token: process.env.BLOB_READ_WRITE_TOKEN });
+                if (!got || !got.stream) return sendJson(res, 404, { success: false, message: 'الملف مش موجود في التخزين.' });
+                const name = String(cur.file_name || (plat === 'android' ? 'Mizan_Mobile.apk' : 'Mizan_Setup.exe')).replace(/[^\w.\-]+/g, '_');
+                res.statusCode = 200;
+                res.setHeader('Content-Type', plat === 'android' ? 'application/vnd.android.package-archive' : 'application/octet-stream');
+                if (Number(cur.size) > 0) res.setHeader('Content-Length', String(Number(cur.size)));
+                res.setHeader('Content-Disposition', 'attachment; filename="' + name + '"');
+                res.setHeader('Cache-Control', 'no-store');
+                for await (const chunk of got.stream) {
+                    if (!res.write(chunk)) await new Promise(r => res.once('drain', r));
+                }
+                return res.end();
+            } catch (e) {
+                return sendJson(res, 502, { success: false, message: 'تعذّر قراءة الملف من التخزين: ' + e.message });
+            }
+        }
+
         if (pathname === '/app') {
             // الجلسة هي الهوية: الكوكي HttpOnly بتحمل كود الوكالة، والمفتاح في الرابط بقى اختيارياً.
             const cookieToken = sessionTokenFromRequest(req);
@@ -3040,6 +3371,9 @@ document.getElementById('go').onclick=load; load();
             const syncAgeText = syncAgeMin < 1 ? 'الآن' : syncAgeMin < 60 ? `منذ ${syncAgeMin} دقيقة` : syncAgeMin < 1440 ? `منذ ${Math.round(syncAgeMin / 60)} ساعة` : `منذ ${Math.round(syncAgeMin / 1440)} يوم`;
             const syncStale = syncAgeMin > 1440;
             const syncLine = `<div class="sync-note${syncStale ? ' stale' : ''}">🔄 آخر بيانات مستلمة من الكمبيوتر: ${syncAgeText}${syncStale ? ' — افتح برنامج ميزان واضغط «مزامنة فورية»' : ''} <a href="javascript:location.reload()" style="color:inherit;margin-right:8px;">تحديث الصفحة</a></div>`;
+            // القايمة الفاضية ما تفضلش صامتة: بتقول للمستخدم إن المشكلة في الرفع من الكمبيوتر مش في الشاشة.
+            const noParties = customers.length + suppliers.length === 0;
+            const partiesWarn = noParties ? `<div class="sync-note stale">⚠️ قايمة العملاء والموردين في السحابة فاضية (${customers.length} عميل / ${suppliers.length} مورد) رغم إن آخر مزامنة ${syncAgeText}. دي مش مشكلة شاشة: الكمبيوتر مش بيبعت القايمتين في الرفع. اضغط «مزامنة فورية» من الكمبيوتر (الإعدادات ⚙️ ← الربط والمزامنة السحابية 📱)، ولو فضلت فاضية يبقى نسخة الكمبيوتر محتاجة تحديث.</div>` : '';
 
             const todayC = cairoToday();
             const dayDiff = d => Math.floor((new Date(todayC + 'T00:00:00Z') - new Date(String(d).slice(0, 10) + 'T00:00:00Z')) / 86400000);
@@ -3194,11 +3528,13 @@ document.getElementById('go').onclick=load; load();
             Object.keys(WEB_PAGE_KEYS).forEach(t => { if (licLockedTab(t)) lockedTabsJs[t] = t; });
 
             const NAV = [
-                { icon: '🏠', name: 'الرئيسية', open: true, items: [['tab-dash', '🏠', 'الرئيسية'], ['tab-dashprofits', '📈', 'أرباح لوحة المعلومات']] },
-                { icon: '📊', name: 'الملخصات المالية', open: true, items: [['tab-profit', '📈', 'الأرباح', 1], ['tab-ledger', '📚', 'دفتر الأستاذ'], ['tab-ifrs', '📑', 'القوائم المالية IFRS'], ['tab-treasury', '💰', 'الخزنة', 1], ['tab-payments', '🧾', 'المدفوعات'], ['tab-debts', '📒', 'المديونيات'], ['tab-day', '📆', 'ملخص اليوم', 1], ['tab-alerts', '🔔', 'التنبيهات' + (alerts.length ? ' (' + alerts.length + ')' : '')]] },
-                { icon: '🛒', name: 'المبيعات', open: true, items: [['tab-shift', '🕘', 'الوردية (فتح وتقفيل)'], ['tab-shifthist', '🗂️', 'أرشيف الورديات'], ['tab-variance', '⚖️', 'فروق الورديات'], ['tab-pos', '🛒', 'نقطة البيع (POS)'], ['tab-sales-reg', '📋', 'سجل المبيعات'], ['tab-pending', '📄', 'الفواتير الآجلة'], ['tab-zeroprice', '🏷️', 'الفواتير الصفرية']] },
-                { icon: '🚚', name: 'التوريد والمخزون', items: [['tab-load', '🚚', 'ساحة توريد السيارات'], ['tab-settle', '🚛', 'تصفية سيارات الأمانة', 1], ['tab-stock', '📦', 'جرد بضاعة الأرضية'], ['tab-crate', '📦', 'حركة الصناديق والرهن'], ['tab-wb', '⚖️', 'ميزان بسكول']] },
-                { icon: '💼', name: 'الحسابات والخزينة', items: [['tab-col', '🧾', 'سندات التحصيل'], ['tab-exp', '💸', 'الخزينة والمصروفات'], ['tab-pur', '📥', 'فواتير المشتريات'], ['tab-bank', '🏦', 'البنوك والشيكات', 1], ['tab-master', '👥', 'دليل الحسابات'], ['tab-statement', '📄', 'كشف حساب'], ['tab-settlements', '⚖️', 'التسويات والمقاصة']] },
+                // القائمة الجانبية: خمسة أقسام زي ما طلب صاحب البرنامج، والترتيب جوه كل قسم من
+                // اليومي (البيع والتحصيل) للأرشيف والتقارير. نفس الأيقونات والألوان والستايل.
+                { icon: '🏠', name: 'الرئيسية', open: true, items: [['tab-dash', '🏠', 'الرئيسية'], ['tab-dashprofits', '📈', 'أرباح لوحة المعلومات'], ['tab-alerts', '🔔', 'التنبيهات' + (alerts.length ? ' (' + alerts.length + ')' : '')]] },
+                { icon: '🛒', name: 'المبيعات', open: true, items: [['tab-pos', '🛒', 'نقطة البيع (POS)'], ['tab-sales-reg', '📋', 'سجل المبيعات'], ['tab-pending', '📄', 'الفواتير الآجلة'], ['tab-zeroprice', '🏷️', 'الفواتير الصفرية'], ['tab-shift', '🕘', 'الوردية (فتح وتقفيل)'], ['tab-shifthist', '🗂️', 'أرشيف الورديات'], ['tab-variance', '⚖️', 'فروق الورديات']] },
+                { icon: '🚚', name: 'المخزون', open: true, items: [['tab-stock', '📦', 'جرد بضاعة الأرضية'], ['tab-load', '🚚', 'ساحة توريد السيارات'], ['tab-settle', '🚛', 'تصفية سيارات الأمانة', 1], ['tab-pur', '📥', 'فواتير المشتريات'], ['tab-crate', '📦', 'حركة الصناديق والرهن'], ['tab-wb', '⚖️', 'ميزان بسكول']] },
+                { icon: '💰', name: 'خزنة وحسابات', open: true, items: [['tab-col', '🧾', 'سندات التحصيل'], ['tab-exp', '💸', 'الخزينة والمصروفات'], ['tab-treasury', '💰', 'الخزنة', 1], ['tab-payments', '🧾', 'المدفوعات'], ['tab-bank', '🏦', 'البنوك والشيكات', 1], ['tab-debts', '📒', 'المديونيات'], ['tab-master', '👥', 'دليل الحسابات'], ['tab-statement', '📄', 'كشف حساب'], ['tab-settlements', '⚖️', 'التسويات والمقاصة']] },
+                { icon: '📊', name: 'تقارير', items: [['tab-profit', '📈', 'الأرباح', 1], ['tab-day', '📆', 'ملخص اليوم', 1], ['tab-ledger', '📚', 'دفتر الأستاذ'], ['tab-ifrs', '📑', 'القوائم المالية IFRS']] },
                 { icon: '⚙️', name: 'الإعدادات', items: [['tab-settings', '⚙️', 'لوحة الإعدادات'], ['tab-postingrules', '🧩', 'قواعد الترحيل'], ['tab-ai', '🤖', 'استوديو الذكاء الاصطناعي'], ['tab-key', '🔑', 'كود الوكالة والاقتران', 1], ['tab-shop', '🧾', 'ضريبة القيمة المضافة', 1], ['tab-eta', '🧾', 'الفاتورة الإلكترونية'], ['tab-archive', '📦', 'أرشيف العمليات'], ['tab-deleted', '🗑️', 'سجل المحذوفات'], ['tab-printer', '🖨️', 'إعدادات الطابعات'], ['tab-log', '🕘', 'سجل النشاط', 1]] }
             ];
 
@@ -3306,7 +3642,42 @@ th { background: #5A0817; color: white; }
 .tile { background: #FFF; border-radius: 10px; padding: 10px; border: 1px solid #D4AF37; text-align: center; font-size: 12.5px; color: #5A0817; font-weight: bold; }
 .tile b { display: block; font-size: 19px; color: #0D7857; margin-top: 4px; }
 .tile.red b { color: #DC2626; }
-.tbl-wrap { overflow-x: auto; }
+.tbl-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+/* تنسيق موحّد للشاشات الضيقة: الجداول ما تخرجش برة الكارت، والكروت تترتب فوق بعض، والأزرار تفضل ظاهرة. */
+@media (max-width: 900px) {
+    .grid-2 { grid-template-columns: 1fr !important; }
+    .tiles { grid-template-columns: 1fr 1fr !important; }
+    table { font-size: 11px; }
+    th, td { padding: 5px 4px; }
+    .form-card { padding: 12px; }
+    .submit-btn { width: 100%; }
+}
+@media (max-width: 560px) {
+    .tiles { grid-template-columns: 1fr !important; }
+    .date-bar { gap: 6px; }
+    .date-bar input[type=date] { width: 100%; }
+}
+img, canvas, video { max-width: 100%; height: auto; }
+
+/* ==== تمريرة التنسيق الموحّدة: نفس المسافات والكروت والعناوين في كل الشاشات ==== */
+.tab-content { display: none; }
+.tab-content.active { display: block; }
+.tab-content > * + * { margin-top: 10px; }
+.pg-head { display: flex; align-items: center; gap: 10px; margin: 0 0 8px; flex-wrap: wrap; }
+.pg-head h3, .form-card h3, .card h3 { font-size: 15px; line-height: 1.6; margin: 0; }
+h4.sec { font-size: 13px; color: #5A0817; margin: 14px 0 6px; padding-bottom: 4px; border-bottom: 1px solid #E5D6D2; }
+.form-card, .card { padding: 14px; border-radius: 12px; }
+.form-card > label, .form-card > div > label { display: block; margin: 10px 0 4px; font-size: 12.5px; font-weight: 700; color: #5A3A40; }
+.form-card input, .form-card select, .form-card textarea { width: 100%; }
+.grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 14px; }
+.tbl-wrap { border: 1px solid #E5D6D2; border-radius: 10px; overflow-x: auto; background: #fff; }
+.tbl-wrap table { margin: 0; }
+th { white-space: nowrap; }
+td { vertical-align: middle; }
+.empty-cell { color: #8A6A70; text-align: center; padding: 16px; font-size: 12.5px; }
+.muted { color: #5A3A40; }
+.submit-btn { margin-top: 12px; }
+
 .empty { color: #888; font-size: 13px; padding: 8px; }
 .note { color: #666; font-size: 12px; line-height: 1.7; }
 h4.sec { margin: 16px 0 4px; color: #5A0817; }
@@ -3376,8 +3747,9 @@ body.busy .submit-btn { opacity: .6; pointer-events: none; }
             </div>
         </div>
 
-        <!-- شريط الفلترة التاريخية -->
-        <div class="date-bar">
+        <!-- شريط الفلترة التاريخية: بيظهر على شاشة التقارير/الأرباح بس.
+             القرار في updateDateBar() — الباقي كله (بيع، تحصيل، مصروفات، عملاء، إعدادات، طابعات، أصناف، اقتران) مخفي منه. -->
+        <div class="date-bar" id="dateBar" style="display:none">
             <label>📅 من:</label>
             <input type="date" id="filterFromDate" onchange="applyGlobalDateFilter()" />
             <label>إلى:</label>
@@ -3408,12 +3780,13 @@ body.busy .submit-btn { opacity: .6; pointer-events: none; }
                 ${userCanDay ? `<div class="nav-group"><div class="nav-gb"><button type="button" class="nav-item${licDay ? ' nav-locked' : ''}" data-tab="tab-day" data-title="📋 ملخص اليومية" onclick="${licDay ? "licenceNotice('ملخص اليوم')" : "switchTab('tab-day')"}"><span>📋</span>ملخص اليومية${licDay ? ' 🔒' : ''}</button></div></div>` : ''}
                 ${userCanLoadProfit ? `<div class="nav-group"><div class="nav-gb"><button type="button" class="nav-item${licLoadProfit ? ' nav-locked' : ''}" data-tab="tab-loadprofit" data-title="🚚 ربح السيارات" onclick="${licLoadProfit ? "licenceNotice('ربح السيارات')" : "switchTab('tab-loadprofit')"}"><span>🚚</span>ربح السيارات${licLoadProfit ? ' 🔒' : ''}</button></div></div>` : ''}
             </nav>
-            <div class="drawer-foot"><a href="/account">👤 حسابي والاشتراك</a><button type="button" onclick="handleLogout()">🚪 خروج</button></div>
+            <div class="drawer-foot"><a href="/account">👤 حسابي وتراخيصي</a><button type="button" onclick="handleLogout()">🚪 خروج</button></div>
         </aside>
 
         <!-- 1. الرئيسية: كروت الأرباح والخزنة والمدفوعات والمديونيات -->
         <div id="tab-dash" class="tab-content active">
             ${syncLine}
+            ${partiesWarn}
             <div class="home-grid">
                 <div class="big-card c-profit priv-only" onclick="switchTab('tab-profit')">
                     <div class="bc-top"><span class="bc-ico">📈</span>الأرباح</div>
@@ -3635,7 +4008,6 @@ body.busy .submit-btn { opacity: .6; pointer-events: none; }
                 <thead><tr><th>السند</th><th>التاريخ</th><th>العميل</th><th>المبلغ</th><th>الطريقة</th></tr></thead>
                 <tbody id="profColBody">${collections.map(c => `<tr data-date="${esc((c.Date || c.date || '').slice(0, 10))}"><td><b>${esc(c.ReceiptNo || c.receiptNo)}</b></td><td>${esc(c.Date || c.date)}</td><td>${esc(c.Customer || c.customer)}</td><td>${fm(c.Amount || c.amount)} ج</td><td>${esc(c.PaymentMethod || c.paymentMethod)}</td></tr>`).join('')}</tbody>
             </table></div>
-        </div>
 
         <h4 class="sec">تقرير الفترة (حساب الكمبيوتر الرسمي)</h4>
         <div class="card" id="rptPanel">
@@ -3664,6 +4036,7 @@ body.busy .submit-btn { opacity: .6; pointer-events: none; }
             </div>
             <div id="stmtState" style="margin-top:8px;font-size:13px;color:#666">اكتب اسم العميل أو المورد بالظبط، أو اختار من القايمة. الكشف بيتحسب على الكمبيوتر بنفس شاشة البيانات الأساسية، ومفيش أي رقم بيتحسب في الويب.</div>
             <div id="stmtBody"></div>
+        </div>
         </div>
         ` : ''}
         <!-- تفاصيل: الخزنة -->
@@ -3841,6 +4214,7 @@ body.busy .submit-btn { opacity: .6; pointer-events: none; }
             <div class="form-card">
                 <h3 style="margin-top:0;color:#5A0817;">🛒 إصدار فاتورة مبيعات سحابية</h3>
                 <form id="f-pos" onsubmit="handlePosSubmit(event)">
+                    <div id="partiesNote" class="note" style="display:none;margin-bottom:8px;"></div>
                     <label>العميل / المشتري</label>
                     <select name="Customer" id="posCustSelect" required>
                         <option value="عميل نقدي">عميل نقدي</option>
@@ -3894,7 +4268,32 @@ body.busy .submit-btn { opacity: .6; pointer-events: none; }
                         <div id="posVatTxt" style="display:none;margin-top:6px;font-size:12.5px;font-weight:bold;color:#B45309;"></div>
                     </div>
 
-                    <button type="submit" class="submit-btn">💾 حفظ الفاتورة وتمريرها للمزامنة</button>
+                    <div class="row-2" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;">
+                        <button type="submit" class="submit-btn" style="flex:1;min-width:200px;">➕ إضافة الصنف للسلة</button>
+                        <button type="button" class="submit-btn" style="flex:1;min-width:200px;background:#0D7857;border-color:#0D7857;" onclick="posSaveCart()">💾 حفظ الفاتورة (Enter)</button>
+                    </div>
+
+                    <div id="posCartBox" style="margin-top:14px;">
+                        <h4 style="margin:0 0 6px;color:#5A0817;font-size:14px;">🧺 سلة الفاتورة</h4>
+                        <div style="overflow-x:auto;">
+                            <table id="posCartTable" style="width:100%;border-collapse:collapse;font-size:12.5px;">
+                                <thead><tr>
+                                    <th style="background:#5A0817;color:#fff;padding:6px;">الصنف</th>
+                                    <th style="background:#5A0817;color:#fff;padding:6px;">المورد</th>
+                                    <th style="background:#5A0817;color:#fff;padding:6px;">العدد</th>
+                                    <th style="background:#5A0817;color:#fff;padding:6px;">الوزن</th>
+                                    <th style="background:#5A0817;color:#fff;padding:6px;">السعر</th>
+                                    <th style="background:#5A0817;color:#fff;padding:6px;">الإجمالي</th>
+                                    <th style="background:#5A0817;color:#fff;padding:6px;"></th>
+                                </tr></thead>
+                                <tbody id="posCartBody"><tr><td colspan="7" style="text-align:center;color:#8A6A70;padding:10px;">السلة فاضية — املأ الصنف والكمية واضغط «إضافة الصنف للسلة».</td></tr></tbody>
+                            </table>
+                        </div>
+                        <div class="card" style="margin-top:8px;background:#2A040B;color:#fff;border-right-color:#D4AF37;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+                            <div>إجمالي السلة: <b id="posCartTotal" style="font-size:18px;color:#D4AF37;">0 ج</b></div>
+                            <div id="posCartCount" style="font-size:12px;color:#C8B8B5;">0 صنف</div>
+                        </div>
+                    </div>
                     <p class="note" style="margin:6px 0 0 0;">لو الكمبيوتر رد بأن مفيش وردية مفتوحة، افتح وردية من «🕘 فتح الوردية» في القائمة.</p>
                 </form>
             </div>
@@ -3920,7 +4319,7 @@ body.busy .submit-btn { opacity: .6; pointer-events: none; }
                             <td>${Number(s.Weight || s.weight || 0).toLocaleString()} ك</td>
                             <td>${Number(s.Value || s.value || 0).toLocaleString()} ج</td>
                             <td>${Number(s.PaidAmount || s.paidAmount || 0).toLocaleString()} ج</td>
-                            <td>${unpricedInvoices.has(String(s.InvoiceNo || s.invoiceNo)) ? `<button type="button" class="priv-only" style="background:#5A0817;color:#D4AF37;border:1px solid #D4AF37;border-radius:4px;padding:3px 8px;cursor:pointer;" onclick="editInvoice('${esc(s.InvoiceNo || s.invoiceNo)}')">✏️ تعديل</button>` : `<span class="small" title="الفاتورة كل أصنافها متسعّرة: تتعدل من الكمبيوتر بس.">🔒</span>`} <button type="button" class="priv-only" style="background:#DC2626;color:white;border:none;border-radius:4px;padding:3px 8px;cursor:pointer;" onclick="deleteInvoiceAction('${esc(s.InvoiceNo || s.invoiceNo)}')">🗑️ حذف</button></td>
+                            <td><button type="button" class="priv-only" style="background:#5A0817;color:#D4AF37;border:1px solid #D4AF37;border-radius:4px;padding:3px 8px;cursor:pointer;" onclick="editInvoice('${esc(s.InvoiceNo || s.invoiceNo)}')">✏️ تعديل</button> <button type="button" class="priv-only" style="background:#DC2626;color:white;border:none;border-radius:4px;padding:3px 8px;cursor:pointer;" onclick="deleteInvoiceAction('${esc(s.InvoiceNo || s.invoiceNo)}')">🗑️ حذف</button></td>
                         </tr>
                     `).join('')}
                 </tbody>
@@ -4034,11 +4433,12 @@ body.busy .submit-btn { opacity: .6; pointer-events: none; }
                 <h3 style="margin-top:0;color:#5A0817;">🧾 تسجيل سند قبض وتحصيل</h3>
                 <form onsubmit="handleColSubmit(event)">
                     <label>العميل</label>
-                    <select name="Customer" id="colCust" required>
+                    <select name="Customer" id="colCust" required onchange="colPreview()">
                         ${customers.map(c => `<option value="${esc(getName(c))}">${esc(getName(c))} (مديونية: ${getBalance(c).toLocaleString()} ج)</option>`).join('')}
                     </select>
                     <label>المبلغ المحصل (جنيه)</label>
-                    <input type="number" name="Amount" id="colAmount" step="1" required />
+                    <input type="number" name="Amount" id="colAmount" step="1" required oninput="colPreview()" />
+                    <div id="colPreview" class="note" style="margin:6px 0 0;line-height:1.8;"></div>
                     <label>طريقة الدفع</label>
                     <select name="PaymentMethod">
                         <option value="نقدي (كاش)">نقدي (كاش)</option>
@@ -4286,6 +4686,14 @@ body.busy .submit-btn { opacity: .6; pointer-events: none; }
                     <div><label>النوع</label><select id="stType" onchange="fillStParties()"><option value="c">عميل</option><option value="s">مورد</option></select></div>
                     <div><label>الاسم</label><select id="stName"></select></div>
                 </div>
+                <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:10px">
+                    <span style="font-size:12px;font-weight:bold;color:#5A0817">الفترة:</span>
+                    <button type="button" class="quick-btn" onclick="stPeriod(1)">اليوم</button>
+                    <button type="button" class="quick-btn" onclick="stPeriod(2)">الشهر الحالي</button>
+                    <button type="button" class="quick-btn" onclick="stPeriod(0)">الكل</button>
+                    <label>من <input type="date" id="stFrom" onchange="renderStatement()"></label>
+                    <label>إلى <input type="date" id="stTo" onchange="renderStatement()"></label>
+                </div>
                 <button type="button" class="submit-btn" onclick="renderStatement()">عرض الكشف</button>
             </div>
             <div id="stOut"></div>
@@ -4353,10 +4761,7 @@ body.busy .submit-btn { opacity: .6; pointer-events: none; }
                 <label>عنوان IP طابعة الشبكة الحرارية (Network Thermal IP / اختياري)</label>
                 <input type="text" id="netPrinterIp" placeholder="مثال: 192.168.1.200:9100" onchange="savePrinterPrefs()" />
 
-                <label style="margin-top:12px;">
-                    <input type="checkbox" id="chkAutoPrintWeb" onchange="savePrinterPrefs()" style="width:auto;margin-left:6px;" checked />
-                    تشغيل نافذة الطباعة تلقائياً فور حفظ الفاتورة على الهاتف
-                </label>
+                <div class="note" style="margin:12px 0 0;">الطباعة بقت يدوية بالكامل: مفيش أي طباعة تلقائية بعد حفظ أو تعديل أي فاتورة. الطباعة بتحصل لما تدوس زر الطباعة بنفسك.</div>
 
                 <button type="button" class="submit-btn" style="background:#0D7857;" onclick="testWebPrint()">🖨️ تجربة طباعة إيصال اختباري الآن</button>
             </div>
@@ -4531,7 +4936,32 @@ body.busy .submit-btn { opacity: .6; pointer-events: none; }
     }
     function toggleGroup(btn) { btn.parentNode.classList.toggle('open'); }
 
-    function switchTab(tabId) {
+    // تمريرة تنسيق واحدة لكل الشاشات: كل جدول جوه حاوية بسكرول أفقي، والجدول الفاضي بيقول «مفيش بيانات».
+function polishScreen(root) {
+    var scope = root || document;
+    var tables = scope.querySelectorAll('table');
+    for (var i = 0; i < tables.length; i++) {
+        var t = tables[i];
+        var p = t.parentElement;
+        if (!p || !p.classList || !p.classList.contains('tbl-wrap')) {
+            var w = document.createElement('div');
+            w.className = 'tbl-wrap';
+            if (t.parentNode) { t.parentNode.insertBefore(w, t); w.appendChild(t); }
+        }
+        var tb = t.querySelector('tbody');
+        if (tb && !tb.children.length) {
+            var tr = document.createElement('tr');
+            var td = document.createElement('td');
+            var cols = t.querySelectorAll('thead th').length || 1;
+            td.colSpan = cols;
+            td.className = 'empty-cell';
+            td.textContent = 'مفيش بيانات هنا لسه — غيّر الفترة أو أضف الحركة من شاشتها.';
+            tr.appendChild(td); tb.appendChild(tr);
+        }
+    }
+}
+
+function switchTab(tabId) {
         if (LIC_LOCKED_TABS[tabId]) { licenceNotice(LIC_LOCKED_TABS[tabId] === 'tab-day' ? 'ملخص اليوم' : (LIC_LOCKED_LABELS[tabId] || 'الشاشة دي')); closeDrawer(); return; }
         const target = document.getElementById(tabId);
         if (target && target.getAttribute('data-priv') === '1' && !isPriv()) { toast('هذه الشاشة متاحة للمدير فقط', false); closeDrawer(); return; }
@@ -4545,6 +4975,7 @@ body.busy .submit-btn { opacity: .6; pointer-events: none; }
             document.getElementById('topTitle').textContent = it.getAttribute('data-title');
         }
         closeDrawer();
+        updateDateBar(tabId);
         window.scrollTo(0, 0);
         try { history.replaceState(null, '', '#' + tabId); } catch (e) {}
         // ملخص اليومية: بيتقرا من الكمبيوتر أول ما الشاشة تتفتح (مرة واحدة)
@@ -4557,6 +4988,8 @@ body.busy .submit-btn { opacity: .6; pointer-events: none; }
             loadLoadProfit();
         }
         if (tabId === 'tab-log') loadActivity();
+        // تمريرة التنسيق على الشاشة اللي اتفتحت: جداول بسكرول، وحالات فاضية واضحة.
+        try { polishScreen(target || document); } catch (e) { /* التنسيق مايوقفش الشاشة */ }
     }
 
     function updateSummaries() {
@@ -4598,6 +5031,28 @@ body.busy .submit-btn { opacity: .6; pointer-events: none; }
             toInput.value = '';
         }
         applyGlobalDateFilter();
+    }
+
+    // شريط الفترة بيظهر على شاشة واحدة بس: شاشة التقارير/الأرباح اللي فيها «تقرير الفترة» و«كشف الحساب».
+    // أي شاشة تانية (بيع، تحصيل، مصروفات، عملاء، إعدادات، طابعات، أصناف، اقتران...) الشريط مخفي منها.
+    const DATE_BAR_TABS = ['tab-profit'];
+
+    function tabUsesDates(tabId) {
+        return DATE_BAR_TABS.indexOf(tabId) > -1;
+    }
+
+    function updateDateBar(tabId) {
+        const bar = document.getElementById('dateBar');
+        if (!bar) return;
+        const uses = tabUsesDates(tabId);
+        bar.style.display = uses ? '' : 'none';
+        // لو الشريط مخفي وفيه فترة متحددة، نرجّع «عرض الكل» عشان ما يفضلش في فلتر مستخبي
+        // بيقص بيانات شاشة تانية من غير ما المستخدم يشوفه.
+        if (!uses) {
+            const from = document.getElementById('filterFromDate');
+            const to = document.getElementById('filterToDate');
+            if ((from && from.value) || (to && to.value)) setDateRange('all');
+        }
     }
 
     function applyGlobalDateFilter() {
@@ -4771,19 +5226,17 @@ body.busy .submit-btn { opacity: .6; pointer-events: none; }
     function savePrinterPrefs() {
         const pSize = document.getElementById('webPrinterSize').value;
         const pIp = document.getElementById('netPrinterIp').value;
-        const pAuto = document.getElementById('chkAutoPrintWeb').checked;
         localStorage.setItem('mizan_print_size', pSize);
         localStorage.setItem('mizan_print_ip', pIp);
-        localStorage.setItem('mizan_print_auto', pAuto ? '1' : '0');
+        // الطباعة التلقائية اتشالت من الويب نهائيًا، والقيمة بتتثبت على 0 عشان أي نسخة قديمة ما تطبعش.
+        localStorage.setItem('mizan_print_auto', '0');
     }
 
     function loadPrinterPrefs() {
         const pSize = localStorage.getItem('mizan_print_size') || '80mm';
         const pIp = localStorage.getItem('mizan_print_ip') || '';
-        const pAuto = localStorage.getItem('mizan_print_auto') !== '0';
         if (document.getElementById('webPrinterSize')) document.getElementById('webPrinterSize').value = pSize;
         if (document.getElementById('netPrinterIp')) document.getElementById('netPrinterIp').value = pIp;
-        if (document.getElementById('chkAutoPrintWeb')) document.getElementById('chkAutoPrintWeb').checked = pAuto;
     }
     setTimeout(loadPrinterPrefs, 100);
 
@@ -5287,25 +5740,52 @@ body.busy .submit-btn { opacity: .6; pointer-events: none; }
     }
     async function stmtLoadParties() {
         if (stmtParties) return stmtParties;
-        var get = async function (action) {
-            var r = await postAction({ agency_key: AGENCY_KEY, action_type: action, user_name: currentUser.full_name, data: {}, client_id: 'WEB-PARTY-' + action, token: currentUser.token });
-            var d = r && r.json && r.json.success === true ? (r.json.data || []) : [];
-            if (!Array.isArray(d)) d = d.rows || d.items || [];
+        // القايمة بتبدأ من لقطة السحابة: العملاء والموردين اللي الكمبيوتر رفعهم فعلاً.
+        // قبل كده كانت بتستنى الكمبيوتر يرد، فلو كان مقفول (أو الأمر واقف في الطابور) القايمة
+        // تفضل فاضية والاسم الصحيح يترفض كإنه «مش مسجّل». اللقطة بتكفي للعرض والتحقق.
+        var snapNames = function (arr) {
+            var out = [];
+            (arr || []).forEach(function (x) { var n = String((x && (x.n || x.name || x.Name)) || '').trim(); if (n && out.indexOf(n) < 0) out.push(n); });
+            return out;
+        };
+        var snapDupes = function (arr) {
+            var seen = {}, d = {};
+            (arr || []).forEach(function (x) { var n = String((x && (x.n || x.name || x.Name)) || '').trim(); if (!n) return; seen[n] = (seen[n] || 0) + 1; if (seen[n] > 1) d[n] = seen[n]; });
             return d;
         };
-        var cust = await get('MASTER_PARTY_LIST_CUSTOMER');
-        var supp = await get('MASTER_PARTY_LIST_SUPPLIER');
-        var names = function (arr) { return new Set((arr || []).map(function (x) { return String((x && (x.name || x.Name)) || '').trim(); }).filter(Boolean)); };
-        var dupes = {};
-        (cust || []).forEach(function (x) { var n = String((x && (x.name || x.Name)) || '').trim(); if (n) dupes[n] = (dupes[n] || 0) + 1; });
-        (supp || []).forEach(function (x) { var n = String((x && (x.name || x.Name)) || '').trim(); if (n) dupes[n] = (dupes[n] || 0) + 1; });
-        stmtParties = { customer: names(cust), supplier: names(supp), dupes: dupes };
-        var dl = document.getElementById('stmtParties');
-        if (dl) {
-            var all = Array.from(stmtParties.customer).concat(Array.from(stmtParties.supplier));
+        var paint = function (cSet, sSet) {
+            var dl = document.getElementById('stmtParties');
+            if (!dl) return;
+            var all = Array.from(cSet).concat(Array.from(sSet));
             all = all.filter(function (v, i) { return all.indexOf(v) === i; });
-            dl.innerHTML = all.slice(0, 500).map(function (n) { return '<option value="' + esc(n) + '"></option>'; }).join('');
-        }
+            dl.innerHTML = all.slice(0, 800).map(function (n) { return '<option value="' + esc(n) + '"></option>'; }).join('');
+        };
+        var custSet = new Set(snapNames(CUSTS));
+        var suppSet = new Set(snapNames(SUPPS));
+        paint(custSet, suppSet);
+        stmtParties = { customer: custSet, supplier: suppSet, dupes: Object.assign(snapDupes(CUSTS), snapDupes(SUPPS)) };
+        // بعدين قايمة الكمبيوتر الحيّة: بتضيف اللي اتعمل بعد آخر مزامنة، ومش بتمسح حاجة من اللقطة.
+        try {
+            var get = async function (action) {
+                var r = await postAction({ agency_key: AGENCY_KEY, action_type: action, user_name: currentUser.full_name, data: {}, client_id: 'WEB-PARTY-' + action, token: currentUser.token });
+                var d = r && r.json && r.json.success === true ? (r.json.data || []) : [];
+                if (!Array.isArray(d)) d = d.rows || d.items || [];
+                return d;
+            };
+            var cust = await get('MASTER_PARTY_LIST_CUSTOMER');
+            var supp = await get('MASTER_PARTY_LIST_SUPPLIER');
+            var addTo = function (set, arr, dupes) {
+                (arr || []).forEach(function (x) {
+                    var n = String((x && (x.name || x.Name)) || '').trim();
+                    if (!n) return;
+                    set.add(n);
+                    if (dupes) dupes[n] = (dupes[n] || 0) + 1;
+                });
+            };
+            addTo(stmtParties.customer, cust, stmtParties.dupes);
+            addTo(stmtParties.supplier, supp, stmtParties.dupes);
+            paint(stmtParties.customer, stmtParties.supplier);
+        } catch (e) { /* الكمبيوتر مقفول: اللقطة كفاية */ }
         return stmtParties;
     }
     async function loadStatement() {
@@ -5566,7 +6046,34 @@ body.busy .submit-btn { opacity: .6; pointer-events: none; }
         }
     }
 
-    async function handlePosSubmit(e) {
+    // سلة الفاتورة: السطر بيتضاف للسلة، والحفظ بيبعت الفاتورة كلها مرة واحدة (webops sale.add بياخد Items متعددة).
+var posCart = [];
+function posCartRender() {
+    var body = document.getElementById('posCartBody');
+    if (!body) return;
+    if (!posCart.length) {
+        body.innerHTML = '<tr><td colspan="7" style="text-align:center;color:#8A6A70;padding:10px;">السلة فاضية — املأ الصنف والكمية واضغط «إضافة الصنف للسلة».</td></tr>';
+    } else {
+        body.innerHTML = posCart.map(function (l, i) {
+            return '<tr>' +
+                '<td style="text-align:right;padding:6px;border-bottom:1px solid #E5D6D2;">' + esc(l.Item) + '</td>' +
+                '<td style="text-align:right;padding:6px;border-bottom:1px solid #E5D6D2;font-size:11.5px;color:#5A3A40;">' + esc(l.Supplier || 'عام') + '</td>' +
+                '<td style="text-align:center;padding:6px;border-bottom:1px solid #E5D6D2;">' + (l.Qty || 0) + '</td>' +
+                '<td style="text-align:center;padding:6px;border-bottom:1px solid #E5D6D2;">' + (l.Weight || 0) + '</td>' +
+                '<td style="text-align:center;padding:6px;border-bottom:1px solid #E5D6D2;">' + (l.Price || 0) + '</td>' +
+                '<td style="text-align:center;padding:6px;border-bottom:1px solid #E5D6D2;font-weight:bold;">' + ((l.Value || 0)).toLocaleString() + '</td>' +
+                '<td style="text-align:center;padding:6px;border-bottom:1px solid #E5D6D2;"><button type="button" class="quick-btn" onclick="posCartRemove(' + i + ')">🗑️</button></td>' +
+                '</tr>';
+        }).join('');
+    }
+    var total = posCart.reduce(function (a, l) { return a + (l.Value || 0); }, 0);
+    var t = document.getElementById('posCartTotal'); if (t) t.textContent = total.toLocaleString() + ' ج';
+    var c = document.getElementById('posCartCount'); if (c) c.textContent = posCart.length + ' صنف';
+}
+function posCartRemove(i) { posCart.splice(i, 1); posCartRender(); }
+
+function handlePosSubmit(e) {
+        // الإضافة للسلة (مش إرسال): الفاتورة كلها بتتبعت مرة واحدة من posSaveCart.
         e.preventDefault();
         const f = e.target;
         const w = parseFloat(f.Weight.value) || 0;
@@ -5575,55 +6082,74 @@ body.busy .submit-btn { opacity: .6; pointer-events: none; }
         const d = parseFloat(f.Discount.value) || 0;
         const base = w > 0 ? w : q;
         const val = Math.max(0, (base * p) - d);
-        const isCash = f.PaymentMethod.value.includes('نقدي') || f.Customer.value === 'عميل نقدي';
-        // الضريبة تُضاف على الإجمالي اللي العميل بيدفعه؛ الكمبيوتر بيحسبها تاني بنفس النسبة ويطابق.
-        const posVat = vatOn(val);
-        const gross = val + posVat;
+        if (!f.Item.value) { alert('اختر الصنف أولاً.'); return; }
+        if (q <= 0 && w <= 0) { alert('اكتب العدد أو الوزن قبل الإضافة.'); return; }
 
         const itemSelect = document.getElementById('posItemSelect');
         const selectedItemOpt = itemSelect.options[itemSelect.selectedIndex];
         const supplierName = selectedItemOpt.getAttribute('data-supplier') || 'عام';
 
+        posCart.push({
+            Item: f.Item.value,
+            Supplier: supplierName,
+            LoadKey: f.LoadKey.value,
+            Qty: q,
+            Weight: w,
+            Price: p,
+            Discount: d,
+            Value: val
+        });
+        posCartRender();
+        f.Qty.value = 0; f.Weight.value = 0; f.Discount.value = 0;
+        calcPosTotal();
+        const first = document.getElementById('posItemSelect'); if (first) first.focus();
+    }
+
+    // حفظ الفاتورة كلها: نداء واحد فيه كل السطور، ورد واحد.
+    async function posSaveCart() {
+        if (!posCart.length) { alert('السلة فاضية.'); return; }
+        const f = document.getElementById('f-pos');
+        if (!f) return;
+        const total = posCart.reduce(function (a, l) { return a + (l.Value || 0); }, 0);
+        const isCash = f.PaymentMethod.value.includes('نقدي') || f.Customer.value === 'عميل نقدي';
+        const posVat = vatOn(total);
+        const gross = total + posVat;
         const data = {
             Customer: f.Customer.value,
             LoadKey: f.LoadKey.value,
             PaymentMethod: f.PaymentMethod.value,
             PaidAmount: isCash ? gross : 0,
             RemainingAmount: isCash ? 0 : gross,
-            Items: [{
-                Item: f.Item.value,
-                Supplier: supplierName,
-                LoadKey: f.LoadKey.value,
-                Qty: q,
-                Weight: w,
-                Price: p,
-                Discount: d,
-                Value: val
-            }]
+            Items: posCart
         };
-
         const ok = await sendAction('SALE_INVOICE', data);
         if (ok) {
-            if (document.getElementById('chkAutoPrintWeb')?.checked) {
-                printInvoiceReceipt({
-                    agencyName: "${esc(data.agency_name)}",
-                    invoiceNo: "SRV-AUTO",
-                    customer: f.Customer.value,
-                    item: f.Item.value,
-                    qty: q,
-                    weight: w,
-                    price: p,
-                    total: val,
-                    paid: isCash ? val : 0,
-                    remaining: isCash ? 0 : val
-                });
-            }
-            f.reset();
+            // مفيش أي طباعة تلقائية بعد الحفظ: لا نافذة طباعة ولا PDF ولا معاينة. الطباعة قرار المستخدم
+            // من زر الطباعة بنفسه (قرار صاحب العمل، طلب 179974702).
+            posCart = [];
+            posCartRender();
             calcPosTotal();
         }
     }
 
-    async function handleColSubmit(e) {
+    // معاينة السند قبل الحفظ: المبلغ، المديونية قبل وبعد، وتنبيه لو المبلغ أكبر من المستحق.
+function colPreview() {
+    var sel = document.getElementById('colCust');
+    var box = document.getElementById('colPreview');
+    var amtEl = document.getElementById('colAmount');
+    if (!sel || !box) return;
+    var name = sel.value, amount = parseFloat(amtEl && amtEl.value) || 0;
+    var debt = 0;
+    try { (CUSTS || []).forEach(function (c) { if (c.n === name) debt = Number(c.b) || 0; }); } catch (e) { debt = 0; }
+    var after = debt - amount;
+    var txt = 'هيتحصل ' + amount.toLocaleString() + ' ج من ' + name + '<br>المديونية قبل السند: ' + debt.toLocaleString() + ' ج — بعد السند: ' + after.toLocaleString() + ' ج';
+    if (amount > 0 && amount > debt + 0.005) {
+        txt += '<div style="margin-top:6px;background:#FDECEC;border:1px solid #DC2626;color:#B91C1C;border-radius:8px;padding:8px 10px;font-size:12.5px;">المبلغ أكبر من المستحق عليه بـ ' + (amount - debt).toLocaleString() + ' ج. الزيادة هتتحول رصيدا دائنا للعميل — راجع المبلغ قبل الحفظ.</div>';
+    }
+    box.innerHTML = txt;
+}
+
+async function handleColSubmit(e) {
         e.preventDefault();
         const f = e.target;
         const data = {
@@ -6103,6 +6629,56 @@ body.busy .submit-btn { opacity: .6; pointer-events: none; }
         rows.forEach(function (r) { h += '<tr>' + r.map(function (c) { return '<td>' + c + '</td>'; }).join('') + '</tr>'; });
         return h + '</tbody></table></div>';
     }
+    // ===== القوايم المنسدلة للأطراف: لقطة السحابة أولاً، والكمبيوتر بديل لما اللقطة تبقى فاضية =====
+    function refreshPartySelects() {
+        var add = function (sel, list, withBalance) {
+            if (!sel) return 0;
+            var have = {};
+            Array.prototype.forEach.call(sel.options, function (o) { have[o.value] = 1; });
+            var added = 0;
+            (list || []).forEach(function (x) {
+                var n = String((x && (x.n || x.name || x.Name)) || '').trim();
+                if (!n || have[n]) return;
+                have[n] = 1;
+                var o = document.createElement('option');
+                o.value = n;
+                o.textContent = withBalance ? (n + ' (مديونية: ' + Number((x && (x.b || x.balance)) || 0).toLocaleString() + ' ج)') : n;
+                sel.appendChild(o);
+                added++;
+            });
+            return added;
+        };
+        var a = add(document.getElementById('posCustSelect'), CUSTS, true);
+        var b = add(document.getElementById('colCust'), CUSTS, true);
+        if (typeof fillStParties === 'function') { try { fillStParties(); } catch (e) {} }
+        return a + b;
+    }
+    // اللقطة فاضية (رفع ناقص من الكمبيوتر): بنجيب الأطراف من الكمبيوتر نفسه لو متصل، عشان الشاشة تفضل شغالة.
+    async function fillPartiesFromDesktop() {
+        if (!HAS_SESSION || !currentUser || !currentUser.token) return 0;
+        if (CUSTS.length || SUPPS.length) return 0;
+        var get = async function (action) {
+            var r = await postAction({ agency_key: AGENCY_KEY, action_type: action, user_name: currentUser.full_name, data: {}, client_id: 'WEB-PARTYFILL-' + action, token: currentUser.token });
+            var d = r && r.json && r.json.success === true ? (r.json.data || []) : [];
+            if (!Array.isArray(d)) d = d.rows || d.items || [];
+            return d;
+        };
+        var cust = [], supp = [];
+        try { cust = await get('MASTER_PARTY_LIST_CUSTOMER'); } catch (e) { cust = []; }
+        try { supp = await get('MASTER_PARTY_LIST_SUPPLIER'); } catch (e) { supp = []; }
+        var push = function (target, arr) {
+            (arr || []).forEach(function (x) { var n = String((x && (x.name || x.Name)) || '').trim(); if (n && !target.some(function (y) { return y.n === n; })) target.push({ n: n, b: 0, cm: 5 }); });
+        };
+        push(CUSTS, cust); push(SUPPS, supp);
+        var added = refreshPartySelects();
+        var note = document.getElementById('partiesNote');
+        if (note && (cust.length || supp.length)) {
+            note.className = 'note';
+            note.style.display = 'block';
+            note.textContent = 'القوايم اتجابت من الكمبيوتر دلوقتي (' + cust.length + ' عميل / ' + supp.length + ' مورد). اللقطة السحابية نفسها لسه فاضية — اعمل «مزامنة فورية» من الكمبيوتر عشان تثبت.';
+        }
+        return added;
+    }
     function fillStParties() {
         var sel = document.getElementById('stName'), t = document.getElementById('stType');
         if (!sel || !t) return;
@@ -6115,7 +6691,28 @@ body.busy .submit-btn { opacity: .6; pointer-events: none; }
         document.getElementById('stName').value = name; renderStatement();
     }
     function tile(label, val, red) { return '<div class="tile' + (red ? ' red' : '') + '"><span>' + label + '</span><b>' + val + '</b></div>'; }
-    function renderStatement() {
+    function stPeriod(kind) {
+    var from = document.getElementById('stFrom'), to = document.getElementById('stTo');
+    if (!from || !to) return;
+    var d = new Date();
+    var iso = function (x) { return x.toISOString().slice(0, 10); };
+    if (kind === 1) { from.value = iso(d); to.value = iso(d); }
+    else if (kind === 2) { from.value = iso(new Date(d.getFullYear(), d.getMonth(), 1)); to.value = iso(d); }
+    else { from.value = ''; to.value = ''; }
+    renderStatement();
+}
+
+function stInRange(day) {
+    var f = document.getElementById('stFrom'), t = document.getElementById('stTo');
+    var from = (f && f.value) || '', to = (t && t.value) || '';
+    var d = String(day || '').slice(0, 10);
+    if (!d) return true;
+    if (from && d < from) return false;
+    if (to && d > to) return false;
+    return true;
+}
+
+function renderStatement() {
         var type = document.getElementById('stType').value, name = document.getElementById('stName').value, out = document.getElementById('stOut');
         if (!name) { out.innerHTML = '<div class="empty">اختر الاسم أولاً.</div>'; return; }
         var html = '', NL = String.fromCharCode(10);
@@ -6126,8 +6723,8 @@ body.busy .submit-btn { opacity: .6; pointer-events: none; }
                 if (!inv[s.n]) { inv[s.n] = { n: s.n, d: s.d, v: 0, p: 0, r: 0 }; order.push(s.n); }
                 inv[s.n].v += s.v; inv[s.n].p += s.p; inv[s.n].r += s.r;
             });
-            var list = order.map(function (k) { return inv[k]; }).sort(function (a, b) { return a.d < b.d ? 1 : -1; });
-            var cols = COLS.filter(function (c) { return c.c === name; }).sort(function (a, b) { return a.d < b.d ? 1 : -1; });
+            var list = order.map(function (k) { return inv[k]; }).sort(function (a, b) { return a.d < b.d ? 1 : -1; }).filter(function (x) { return stInRange(x.d); });
+            var cols = COLS.filter(function (c) { return c.c === name; }).sort(function (a, b) { return a.d < b.d ? 1 : -1; }).filter(function (c) { return stInRange(c.d); });
             var tv = 0, tp = 0, tr = 0, tc = 0, bal = 0;
             list.forEach(function (x) { tv += x.v; tp += x.p; tr += x.r; });
             cols.forEach(function (c) { tc += c.a; });
@@ -6257,10 +6854,15 @@ body.busy .submit-btn { opacity: .6; pointer-events: none; }
     }
 
     initTableTools(); chart7(); fillStParties(); updateOfflineBadge(); flushOffline();
+    try { fillPartiesFromDesktop(); } catch (e) { /* البديل اختياري */ }
     window.addEventListener('online', flushOffline);
     setInterval(flushOffline, 30000);
 
     setDateRange('today');
+    (function () {
+        const active = document.querySelector('.tab-content.active');
+        updateDateBar(active ? active.id : 'tab-dash');
+    })();
     updateSummaries();
     (function () {
         const h = (location.hash || '').replace('#', '');
