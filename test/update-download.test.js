@@ -65,6 +65,9 @@ function req(method, path, body, headers = {}) {
 (async () => {
     await new Promise(r => { server = http.createServer(handler).listen(0, '127.0.0.1', () => { base = 'http://127.0.0.1:' + server.address().port; r(); }); });
 
+    // مفتاح التحديثات لازم يتفتح عشان التحميل يشتغل (مقفول افتراضياً).
+    await req('POST', '/api/admin/update', { action: 'toggle', enabled: true });
+
     // ---------- 1) نشر إصدار من ملف في مخزن خاص ----------
     const pub = await req('POST', '/api/admin/update', {
         action: 'publish', platform: 'desktop', version: '1.0.0', version_code: 22,

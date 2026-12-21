@@ -45,6 +45,13 @@ async function main() {
     }, b), admin);
     const check = (q) => req('GET', '/api/system/check-update?' + q);
 
+    // مفتاح التحديثات: مقفول افتراضياً، والفحص بيقول «مفيش تحديث» مهما كان المنشور.
+    const toggle = (on) => req('POST', '/api/admin/update', { action: 'toggle', enabled: on }, admin);
+    let sw = await check('version=1.0.0&build=1&platform=desktop');
+    ok('المفتاح مقفول افتراضياً: مفيش تحديث', sw.json && sw.json.has_update === false, sw.json && sw.json.has_update);
+    let on = await toggle(true);
+    ok('تفعيل مفتاح التحديثات', on.status === 200 && on.json && on.json.updates_enabled === true, on.json);
+
     // ---------- الحماية ----------
     ok('النشر بلا رمز إدارة مرفوض', (await req('POST', '/api/admin/update', { platform: 'desktop', version: '1.0.0' })).status === 401);
 

@@ -1338,6 +1338,15 @@ th { background: #5A0817; color: white; }
             const clientBuild = Number(String(query.build || '0').trim()) || 0;
             // القناة: ديسك توب أو أندرويد. لكل قناة إصدارها وملفها، وإلا الهاتف ينزّل حزمة الويندوز.
             const platform = String(query.platform || 'desktop').trim().toLowerCase() === 'android' ? 'android' : 'desktop';
+            // مفتاح التحديثات: لو مقفول، كل الأجهزة بتاخد «مفيش تحديث» مهما كان المنشور.
+            if (!(await billing.getUpdatesEnabled())) {
+                return sendJson(res, 200, {
+                    success: true, has_update: false, force_update: false, platform,
+                    client_version: clientVer, client_build: clientBuild, latest_version: clientVer, min_version: '',
+                    download_url: '', sha256: '', size: 0, file_name: '', package_type: '',
+                    published_at: '', message: 'أنت تعمل على أحدث إصدار معتمد.', changelog: '', changelog_items: []
+                });
+            }
             const rel = (await billing.getUpdateInfo(platform)) || (platform === 'desktop'
                 ? { version: versionInfo.latest_version, download_url: '', changelog: versionInfo.changelog }
                 : null);
@@ -3292,6 +3301,8 @@ document.getElementById('go').onclick=load; load();
             let cur = null;
             try { cur = await billing.getUpdateInfo(plat); } catch (e) { cur = null; }
             if (!cur) return sendJson(res, 404, { success: false, message: 'مفيش إصدار منشور للتحميل.' });
+            // نفس المفتاح بيحكم التحميل كمان: مقفول = مفيش ملف بيتسلّم لحد.
+            if (!(await billing.getUpdatesEnabled())) return sendJson(res, 404, { success: false, message: 'التحديثات موقوفة من لوحة الأدمن.' });
             const src = String(cur.source_url || '');
             if (!src) {
                 // إصدار قديم برابط خارجي مباشر: بنحوّل عليه زي الأول.
