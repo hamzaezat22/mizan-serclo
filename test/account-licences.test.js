@@ -201,7 +201,7 @@ async function main() {
     const reqId = r.json.request && r.json.request.id;
 
     r = await call('POST', '/api/renewal/request', { agency_key: KEY, machine_id: 'PH-9', platform: 'mobile' });
-    ok('طلب تاني لنفس الجهاز خلال ٢٤ ساعة: 429', r.status === 429 && r.json.code === 'renewal_recent', { status: r.status, json: r.json });
+    ok('طلب تاني لنفس الجهاز فوراً: منع دبل كليك 429', r.status === 429 && r.json.code === 'renewal_duplicate', { status: r.status, json: r.json });
 
     r = await call('POST', '/api/renewal/request', { agency_key: KEY, machine_id: 'PC-2', platform: 'desktop' });
     ok('طلب لجهاز تاني مقبول (التكرار لكل جهاز)', r.status === 200, { status: r.status, json: r.json });

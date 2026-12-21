@@ -1,4 +1,4 @@
-const { Redis } = require('@upstash/redis');
+﻿const { Redis } = require('@upstash/redis');
 const crypto = require('crypto');
 const nodemailer = require('nodemailer');
 const screens = require('../lib/screens');
@@ -164,15 +164,15 @@ const normPerms = v => {
 };
 const ACTION_PERM = {
     SALE_INVOICE: 'POS_SaveInvoice', EDIT_INVOICE: 'Sales_EditInvoice', DELETE_INVOICE: 'Sales_DeleteInvoice',
-    COLLECTION: 'Collections_Add', DELETE_COLLECTION: 'Collections_Delete',
-    EXPENSE: 'Expenses_Add', DELETE_EXPENSE: 'Expenses_Delete',
-    SETTLE_VEHICLE: 'Vehicles_Settle', LOAD_SUPPLY: 'Vehicles_Add',
+    COLLECTION: 'Collections__BtnSaveCollectionClick', DELETE_COLLECTION: 'Collections__BtnDeleteColClick',
+    EXPENSE: 'Expenses__BtnSaveExpenseClick', DELETE_EXPENSE: 'Expenses__BtnDeleteExpenseClick',
+    SETTLE_VEHICLE: 'Vehicles_Settle', LOAD_SUPPLY: 'VehicleSupply__BtnSaveVehicleClick',
     SHIFT_OPEN: 'Shift_OpenClose', SHIFT_SUMMARY: 'Shift_OpenClose', SHIFT_CLOSE: 'Shift_OpenClose',
     // الأربعة دي كانت ناقصة من الجدول، فالشاشة كانت تقبل الأمر من أي موظف بجلسة سليمة وتقول "تم الإرسال"،
     // والكمبيوتر يرفضه بعد دورة كاملة برسالة صلاحية. الأسماء هنا هي نفس الأسماء التي يشترطها الكمبيوتر
     // عند الكتابة: Purchases_Add (DbManager.Purchases.cs:234)، Crates_Add (DbManager.Crates.cs:46)،
     // Treasury_WeighbridgeTicket (DbManager.Loads.cs:692). الدفع والبرانيك بيمرّوا على AddCrate نفسها.
-    PURCHASE: 'Purchases_Add', CRATE_DELIVERY: 'Crates_Add', CRATE_RETURN: 'Crates_Add',
+    PURCHASE: 'Purchases_Add', CRATE_DELIVERY: 'Crates__BtnSaveCrateClick', CRATE_RETURN: 'Crates__BtnSaveCrateClick',
     WEIGHBRIDGE_TICKET: 'Treasury_WeighbridgeTicket',
     // تقرير مقارنة الفترة: نفس صلاحية شاشة «الأرباح والإقفال المالي» على الكمبيوتر (AdvancedProfits).
     REPORT_PERIOD: 'AdvancedProfits',
@@ -186,7 +186,12 @@ const ACTION_PERM = {
     ARCHIVE: 'Archive', ETA_SETTINGS: 'Feature_EInvoice', ZERO_PRICE_EDIT: 'ZeroPrice_EditPrice',
     SETTLEMENTS: 'SettlementsAndAging', SETTINGS_SUMMARY: 'Settings', AI_STATUS: 'AI_Studio',
     DASHBOARD_PROFITS: 'View_Dashboard_Profits', NOTIFICATIONS: 'Notifications', POSTING_RULES: 'PostingRules',
-    LOAD_PROFIT: 'VehicleSupply'
+    LOAD_PROFIT: 'VehicleSupply',
+    // التلاتة دول كانوا سايبين على «legacy» (مدير بس، من غير فحص ترخيص)، فبند مقفول في الكيجن
+    // كان بيتنفّذ من الويب. المفاتيح هي نفس اللي الكمبيوتر بيطلبها عند الكتابة:
+    // SHOP_VAT (Settings_Vat)، ADD_CUSTOMER (Master_Customers_Edit — DbManager.Customers.cs:385)،
+    // ADD_SUPPLIER (Suppliers_Add).
+    SHOP_VAT: 'Settings_Vat', ADD_CUSTOMER: 'MasterData__BtnSaveCustomerClick', ADD_SUPPLIER: 'MasterData__BtnSaveSupplierClick'
 };
 function checkGranularPermission(session, actionType) {
     const legacy = !PRIV_ACTIONS.has(actionType);            // بدون جلسة / بدون صلاحيات مزامَنة: المدير فقط للعمليات الحساسة
@@ -521,7 +526,7 @@ button:hover, .btn:hover { background: #7A0B20; }
 .wrap .count b { color: #D4AF37; font-size: 15px; font-weight: 800; font-family: Tahoma, Arial, sans-serif; font-variant-numeric: lining-nums; direction: ltr; unicode-bidi: isolate; }
 .wrap .tablewrap { overflow-x: auto; }
 .wrap table { width: 100%; border-collapse: collapse; font-size: 12px; }
-.wrap th { color: #D4AF37; font-size: 11px; text-align: right; padding: 6px 5px; border-bottom: 1px solid #5A0817; white-space: nowrap; }
+.wrap th { color: #D4AF37; font-size: 11px; text-align: right; padding: 6px 5px; border-bottom: 1px solid #5A0817; white-space: normal; line-height: 1.35; vertical-align: bottom; }
 .wrap td { padding: 9px 5px; border-bottom: 1px solid #3A060E; color: #FAF4F1; white-space: nowrap; }
 .wrap tr:active td { background: #3A060E; }
 .wrap td.money { font-variant-numeric: tabular-nums; }
@@ -534,6 +539,13 @@ button:hover, .btn:hover { background: #7A0B20; }
   .wrap table { font-size: 11px; }
   .wrap th, .wrap td { padding: 7px 3px; }
   .wrap td[dir=rtl] { white-space: normal; }
+}
+/* على اللابتوب الصفحات دي كانت بتفضل عمود 430 بكسل والأعمدة تتقطع — بتوسع لمقاس مقروء */
+@media (min-width: 820px) {
+  .wrap { max-width: 780px; }
+  .wrap .filters { grid-template-columns: repeat(3, 1fr); }
+  .wrap .filters select, .wrap .filters input[type=search] { grid-column: span 1; }
+  .wrap .filters button { grid-column: span 1; }
 }
 `;
 
@@ -557,6 +569,9 @@ const shell = (title, body, script = '') => `<!DOCTYPE html>
 
 
 // ================= الاشتراكات والمدفوعات (lib/billing.js) =================
+// مفاتيح الكتالوج كلها: بتتحوّل للواجهة عشان أزرار الشاشات تعرف البند المقفول في الترخيص
+// وتقول رسالة الترقية بدل رسالة «لسه مش متاحة».
+const LICENCE_CATALOG_KEYS = require('../license_catalog.json').items.map(it => String(it.key));
 const licenceAdmin = require('../lib/licence-admin');
 // طلبات تجديد الترخيص: مسار مستقل عن بوابة الترخيص (العميل المقفول لازم يقدر يطلب ويصدّر بياناته).
 const renewal = require('../lib/renewal').create({ redis });
@@ -610,7 +625,10 @@ const billing = require('../lib/billing').create({
     }
 });
 const { gateAgency, payRequired, redirect } = billing;
-const liveSync = require('../lib/sync').create({ redis, sendJson, readJson, requireKnownAgencyKey });
+const syncLib = require('../lib/sync');
+const liveSync = syncLib.create({ redis, sendJson, readJson, requireKnownAgencyKey });
+// دمج لقطة جزئية في اللقطة الموجودة (الرفع التفاضلي بمؤشر Id) — نفس الدالة اللي بتستخدمها أحداث المزامنة.
+const mergeSnapshotArrays = syncLib.mergeSnapshotArrays;
 // قناة أوامر الهاتف عبر السحابة: الهاتف يبعت الأمر، الكمبيوتر ينفّذه بنفس قواعده، والنتيجة ترجع للهاتف.
 // محرك واحد بس بيرحّل القيود (الديسكتوب) — السحابة ناقل موثوق، مش محاسب تاني.
 const opsRelay = require('../lib/opsrelay').create({
@@ -1449,7 +1467,7 @@ th { background: #5A0817; color: white; }
             });
 
             if (!out.ok) {
-                return sendJson(res, out.code === 'renewal_recent' ? 429 : 500, {
+                return sendJson(res, out.code === 'renewal_duplicate' ? 429 : 500, {
                     success: false,
                     code: out.code,
                     at: out.at || '',
@@ -1457,14 +1475,19 @@ th { background: #5A0817; color: white; }
                 });
             }
 
-            await pushAudit('client:' + agency_key, 'renewal_request', agency_key,
-                out.request.platform_label + ' — ' + (out.request.note || 'بدون ملاحظة'));
+            // reused: الجهاز عنده طلب لسه مفتوح/معتمد — رجّعناهوله بدل ما نعمل طلب مكرر.
+            if (!out.reused) {
+                await pushAudit('client:' + agency_key, 'renewal_request', agency_key,
+                    out.request.platform_label + ' — ' + (out.request.note || 'بدون ملاحظة'));
+            }
             let cfg = {};
             try { cfg = (await redis.get('config:settings')) || {}; } catch (err) { cfg = {}; }
             const methods = (cfg && cfg.methods) || {};
             return sendJson(res, 200, {
                 success: true,
                 request: out.request,
+                reused: !!out.reused,
+                message: out.message || '',
                 amount: out.request.amount || 0,
                 pay: {
                     vodafone: String((methods.vodafone && methods.vodafone.details) || ''),
@@ -1819,9 +1842,37 @@ th { background: #5A0817; color: white; }
             const previousAgency = (await redis.get(`agency:${agency_key}`)) || {};
             const mergedSettings = mergeSettings(previousAgency.settings, body.settings);
 
+            // ===== الرفع التفاضلي (merge) =====
+            // الكمبيوتر بقى يبعت الجداول الكبيرة بمؤشر Id: الصفوف اللي معرّفها أكبر من آخر معرّف وصله السيرفر بس،
+            // ومعه قائمة أسماء المصفوفات الجزئية في body.partial. السيرفر بيدمجها في اللقطة الموجودة بنفس المعرّف
+            // بدل ما يستبدل المصفوفة كلها. بدون كده أي جدول بيكبر كان بيخلي جسم الطلب يتجاوز حد الاستضافة،
+            // والمزامنة السحابية تقف بصمت والمحل يفضل على آخر لقطة قديمة.
+            // الأمان: قائمة صريحة من الكمبيوتر، وما بنلمسش مصفوفة إلا لو هي موجودة عنده ومبعوتة في القائمة.
+            // رفعت فاضية = مفيش جديد، والمصفوفة القديمة تفضل زي ما هي (مش تتفضّى).
+            const partial = new Set(Array.isArray(body.partial) ? body.partial.map(x => String(x)) : []);
+            const recentArrays = new Set(['recent_sales', 'collections', 'expenses', 'purchases', 'crates', 'weighbridge_tickets']);
+            const mergedNames = [];
+            const arr = (name) => {
+                const has = Object.prototype.hasOwnProperty.call(body, name);
+                const incoming = body[name];
+                const prev = previousAgency[name];
+                if (partial.has(name)) {
+                    mergedNames.push(name);
+                    if (!Array.isArray(incoming) || incoming.length === 0) {
+                        return Array.isArray(prev) ? prev : [];
+                    }
+                    return mergeSnapshotArrays(prev, incoming, recentArrays.has(name));
+                }
+                // المصفوفة مش مبعوتة أصلاً في الطلب: نحتفظ باللي عندنا بدل ما نمسحها.
+                // قبل كده كانت بتتفضّى، فأي رفع ناقص (أو رفع تفاضلي من نسخة جديدة) كان بيمسح جدول كامل من السحابة.
+                if (!has) return Array.isArray(prev) ? prev : [];
+                return Array.isArray(incoming) ? incoming : [];
+            };
+
             // حارس قوايم الأطراف: نسخة قديمة من الكمبيوتر أو لقطة جزئية ما بتمسحش العملاء والموردين
             // اللي في السحابة. اللقطة السليمة من الكمبيوتر بتبعت القايمتين دايماً، فوصولهم فاضيين
             // معناه إن الرفع ناقص — مش إن المحل بقى بلا عملاء. (المزامنة نفسها ما بتقفش.)
+            // في وضع التفاضل الدمج نفسه بيحمي القايمة، فالحارس مش محتاج يتدخل.
             const prevCustomers = Array.isArray(previousAgency.customers) ? previousAgency.customers : [];
             const prevSuppliers = Array.isArray(previousAgency.suppliers) ? previousAgency.suppliers : [];
             const partiesKept = [];
@@ -1845,36 +1896,40 @@ th { background: #5A0817; color: white; }
                     crates_in_market: body.crates_in_market || 0
                 },
                 users: body.users || [],
-                customers: partiesOf(body.customers, prevCustomers, 'customers'),
-                suppliers: partiesOf(body.suppliers, prevSuppliers, 'suppliers'),
+                customers: partial.has('customers') ? arr('customers') : partiesOf(body.customers, prevCustomers, 'customers'),
+                suppliers: partial.has('suppliers') ? arr('suppliers') : partiesOf(body.suppliers, prevSuppliers, 'suppliers'),
                 ...(partiesKept.length ? { parties_kept_at: new Date().toISOString(), parties_kept: partiesKept.join(' ') } : {}),
-                items: body.items || [],
-                grades: body.grades || [],
-                crate_types: body.crate_types || [],
-                floor_stock: body.floor_stock || [],
-                loads: body.loads || [],
-                recent_sales: body.recent_sales || [],
-                collections: body.collections || [],
-                expenses: body.expenses || [],
-                purchases: body.purchases || [],
-                crates: body.crates || [],
-                bank_accounts: body.bank_accounts || [],
-                checks: body.checks || [],
+                items: arr('items'),
+                grades: arr('grades'),
+                crate_types: arr('crate_types'),
+                floor_stock: arr('floor_stock'),
+                loads: arr('loads'),
+                recent_sales: arr('recent_sales'),
+                collections: arr('collections'),
+                expenses: arr('expenses'),
+                purchases: arr('purchases'),
+                crates: arr('crates'),
+                bank_accounts: arr('bank_accounts'),
+                checks: arr('checks'),
                 // المصفوفات دي الهاتف بيرفعها/بيستقبلها والكمبيوتر بقى يبعتها، وكانت بتترمي هنا
                 // فاللقطة تطلع ناقصة والصفحات فاضية على طريق السحابة.
-                cash_injections: body.cash_injections || [],
-                supplier_payments: body.supplier_payments || [],
-                price_levels: body.price_levels || [],
-                item_level_prices: body.item_level_prices || [],
-                last_prices: body.last_prices || [],
-                weighbridge_tickets: body.weighbridge_tickets || [],
+                cash_injections: arr('cash_injections'),
+                supplier_payments: arr('supplier_payments'),
+                price_levels: arr('price_levels'),
+                item_level_prices: arr('item_level_prices'),
+                last_prices: arr('last_prices'),
+                weighbridge_tickets: arr('weighbridge_tickets'),
                 // إعدادات الوكالة المشتركة بين الكمبيوتر والهاتف (اسم الوكالة، الشعار، التفعيل،
                 // كلمة مرور الحذف، كود المبرمج، إعداد الميزان، المقاييس، التصنيفات...).
                 settings: mergedSettings
             // بلا مدة صلاحية: اللقطة هي نسخة السحابة الوحيدة، وانتهاؤها معناه محل فاضي على الهاتف (MZ-011).
             });
 
-            return sendJson(res, 200, { success: true, message: "تم استقبال كامل جداول الوكالة بالسيرفر السحابي بنجاح." });
+            return sendJson(res, 200, {
+                success: true,
+                merged: mergedNames,
+                message: "تم استقبال كامل جداول الوكالة بالسيرفر السحابي بنجاح."
+            });
         }
 
         // سحب العمليات المنشأة سحابياً إلى الديسكتوب
@@ -3351,7 +3406,18 @@ document.getElementById('go').onclick=load; load();
             const AR_COLS = { Id: 'م', Date: 'التاريخ', DueDate: 'الاستحقاق', Amount: 'المبلغ', Total: 'الإجمالي', Value: 'القيمة', Supplier: 'المورد', Customer: 'العميل',
                 Status: 'الحالة', CheckNo: 'رقم الشيك', CheckNumber: 'رقم الشيك', Number: 'الرقم', BankName: 'البنك', Description: 'البيان', Notes: 'ملاحظات',
                 InvoiceNo: 'الفاتورة', Item: 'الصنف', Weight: 'الوزن', Qty: 'الكمية', Price: 'السعر', Type: 'النوع', Kind: 'النوع', PaymentMethod: 'طريقة الدفع',
-                Category: 'البند', Payee: 'المستفيد', Drawer: 'الساحب', Vehicle: 'السيارة', TicketNo: 'رقم الكارتة' };
+                Category: 'البند', Payee: 'المستفيد', Drawer: 'الساحب', Vehicle: 'السيارة', TicketNo: 'رقم الكارتة',
+                // أعمدة كانت بتطلع بالاسم الإنجليزي الخام في الجداول المبنية على المفاتيح
+                Name: 'الاسم', FullName: 'الاسم', Phone: 'الهاتف', Balance: 'الرصيد', PriceLevel: 'فئة السعر',
+                DefaultPrice: 'السعر الافتراضي', Unit: 'الوحدة', RemainingAmount: 'المتبقي', PaidAmount: 'المدفوع',
+                AccountNo: 'رقم الحساب', NetWeight: 'الوزن الصافي', Location: 'المكان', ReceiptNo: 'السند',
+                JobTitle: 'الوظيفة', Role: 'الدور', IsActive: 'نشط', Grade: 'الدرجة', Code: 'الكود', Barcode: 'الباركود',
+                GrossSales: 'إجمالي البيع', Commission: 'العمولة', WastageAgency: 'هالك الوكالة', AgencyProfit: 'ربح الوكالة',
+                SupplierDue: 'مستحق المورد', StatusText: 'الحالة', Paid: 'المدفوع', Remaining: 'المتبقي',
+                LoadKey: 'السيارة', TruckNo: 'رقم السيارة', CrateType: 'نوع البرنيكة', CrateQty: 'عدد البرانيك',
+                OpeningBalance: 'رصيد افتتاحي', CurrentBalance: 'الرصيد الحالي', CreditLimit: 'سقف الائتمان',
+                Sales: 'المبيعات', Collections: 'التحصيلات', Expenses: 'المصروفات', Profit: 'الربح',
+                TicketDate: 'تاريخ الكارتة', CheckDate: 'تاريخ الشيك', DueIn: 'الاستحقاق', Alert: 'التنبيه' };
             const colName = k => AR_COLS[k] || AR_COLS[k.charAt(0).toUpperCase() + k.slice(1)] || k;
             const genTable = (arr, emptyText) => {
                 if (!arr.length) return `<div class="empty">${emptyText}</div>`;
@@ -3523,6 +3589,8 @@ document.getElementById('go').onclick=load; load();
             };
             const webPageKeys = Array.from(new Set(Object.values(WEB_PAGE_KEYS).filter(Boolean)));
             const deniedPages = new Set(await licensing.deniedFor(key, webPageKeys));
+            // بنود أزرار الشاشات (مش التبويبات): نفس الحساب، عشان الزرار المقفول يقول رسالة الترقية.
+            const deniedActionKeys = await licensing.deniedFor(key, LICENCE_CATALOG_KEYS);
             const licLockedTab = (tabId) => !!WEB_PAGE_KEYS[tabId] && deniedPages.has(WEB_PAGE_KEYS[tabId]);
             const lockedTabsJs = {};
             Object.keys(WEB_PAGE_KEYS).forEach(t => { if (licLockedTab(t)) lockedTabsJs[t] = t; });
@@ -3702,6 +3770,79 @@ body.busy .submit-btn { opacity: .6; pointer-events: none; }
 .chart-card { background: #FFF; border: 1px solid #D4AF37; border-radius: 12px; padding: 10px; margin: 10px 0; }
 .act-row { display: flex; gap: 8px; flex-wrap: wrap; margin: 10px 0; }
 .act-row .submit-btn { width: auto; margin-top: 0; padding: 9px 14px; font-size: 13px; }
+
+/* ===== تمريرة التنسيق على كل المقاسات (360 / 768 / 1366) — نفس الألوان والستايل ===== */
+/* 1) الحاوية: عرض أقصى مريح، فالشاشة الواسعة ما تمدّش الكروت والجداول على 1300 بكسل */
+#mainAppScreen { max-width: 1240px; margin: 0 auto; }
+
+/* 2) الهيدر: مضغوط، والعنوان يمين وشريط الموظف شمال على الشاشات الواسعة */
+.header { padding: 12px 16px; }
+.header h2 { font-size: 20px; line-height: 1.45; }
+.user-bar { display: inline-flex; align-items: center; justify-content: flex-start; gap: 10px; flex-wrap: wrap; width: auto; max-width: 100%; margin-top: 8px; padding: 6px 12px; font-size: 12.5px; }
+@media (min-width: 900px) {
+  .header { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 18px; row-gap: 3px; text-align: right; }
+  .header h2 { grid-column: 1; text-align: right; margin: 0; }
+  .header > div:not(.user-bar) { grid-column: 1; text-align: right; }
+  .user-bar { grid-column: 2; grid-row: 1 / span 2; justify-self: end; margin-top: 0; }
+}
+
+/* 3) الشريط العلوي: عنوان الشاشة في سطر واحد، ما يدفعش زرار القائمة */
+.topbar { min-height: 46px; padding: 6px 12px; }
+.topbar #topTitle { flex: 1 1 auto; min-width: 0; text-align: right; font-size: 15px; line-height: 1.5; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* 4) رأس الشاشة + شريط الأزرار المقفولة: الأزرار في سطر مستقل، بحجم المحتوى */
+.pg-head { flex-wrap: wrap; row-gap: 8px; }
+.pg-head h3 { flex: 1 1 60%; min-width: 0; }
+.locked-bar { flex: 1 1 100% !important; display: flex; flex-wrap: wrap; gap: 6px; }
+.locked-bar .btn { width: auto !important; flex: 0 0 auto; margin-top: 0 !important; }
+
+/* 5) الجداول: العناوين تتلف في سطرين بدل ما تتقطع، والأرقام ما تتكسرش */
+.tbl-wrap { width: 100%; max-width: 100%; overflow-x: auto; }
+.tbl-wrap > table { table-layout: auto; width: auto; min-width: 100%; }
+th { white-space: normal; vertical-align: bottom; line-height: 1.35; }
+td { white-space: nowrap; }
+/* على الموبايل: خط وبادينج أضيق عشان أكبر عدد أعمدة يدخل من غير ما يتقص؛
+   الجداول العريضة (٧ أعمدة زي سجل المبيعات) بتتحرك جوه الكارت، وخلاياها ما تتقصش من نص الرقم */
+@media (max-width: 560px) {
+  .tbl-wrap th, .tbl-wrap td { padding: 6px 5px; font-size: 11px; line-height: 1.4; }
+}
+
+/* 5ب) سجل المبيعات على الموبايل: كارت لكل فاتورة بنفس الأعمدة ونفس الترتيب،
+   والجدول زي ما هو على التابلت واللابتوب */
+@media (max-width: 560px) {
+  .tbl-wrap > table.cards-m { display: block; width: 100%; min-width: 0; background: transparent; box-shadow: none; border-radius: 0; margin: 0; }
+  .cards-m thead { display: none; }
+  .cards-m tbody { display: block; }
+  .cards-m tr { display: block; background: #FFF; border: 1px solid #E5D6D2; border-radius: 10px; padding: 8px 10px; margin: 0 0 8px; }
+  .cards-m td { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; border: 0; padding: 4px 0; text-align: left; white-space: normal; }
+  .cards-m td::before { content: attr(data-label); color: #5A0817; font-weight: bold; font-size: 11px; flex: 0 0 auto; }
+  .cards-m td[data-label="إجراء"] { justify-content: flex-start; padding-top: 6px; }
+  .cards-m td[data-label="إجراء"]::before { display: none; }
+}
+
+/* 6) الكروت والمربعات: أعمدة تلقائية على الواسع، وعمود واحد على الضيق */
+.tiles, .mini-row { grid-template-columns: repeat(auto-fit, minmax(165px, 1fr)); }
+.home-grid { grid-template-columns: repeat(auto-fit, minmax(235px, 1fr)); }
+
+/* 7) الحقول: ما تتمددش على 1200 بكسل في شاشة كبيرة */
+@media (min-width: 1000px) {
+  .form-card input:not([type=checkbox]):not([type=radio]), .form-card select, .form-card textarea,
+  .card input:not([type=checkbox]):not([type=radio]), .card select, .card textarea { max-width: 620px; }
+  .tb-tools input { max-width: 420px; }
+}
+
+/* 8) الرسم البياني: حجمه طبيعي على الشاشة الكبيرة */
+#chart7 svg { max-width: 720px; height: auto; display: block; margin: 0 auto; }
+
+/* 9) النافذة المنبثقة والتنبيه: ما يخرجوش برة الشاشة */
+.modal { max-width: min(560px, 100%); }
+.toast { max-width: min(520px, 92vw); }
+@media (max-width: 480px) {
+  .modal-bg { padding: 8px; }
+  .modal { padding: 12px; }
+  .header h2 { font-size: 18px; }
+  th, td { font-size: 11.5px; }
+}
 </style>
 </head>
 <body>
@@ -4305,21 +4446,21 @@ body.busy .submit-btn { opacity: .6; pointer-events: none; }
                 <h3 style="margin:0;">📋 سجل فواتير المبيعات</h3>
                 <span id="salesSummaryBadge" style="font-weight:bold;color:#5A0817;"></span>
             </div>
-            <table>
+            <table class="cards-m">
                 <thead>
                     <tr><th>الفاتورة</th><th>التاريخ</th><th>العميل</th><th>الصنف</th><th>الوزن</th><th>الإجمالي</th><th>المدفوع</th><th>إجراء</th></tr>
                 </thead>
                 <tbody id="salesTableBody">
                     ${recentSales.map(s => `
                         <tr data-date="${esc((s.Date || s.date || '').slice(0, 10))}">
-                            <td><b>${esc(s.InvoiceNo || s.invoiceNo)}</b></td>
-                            <td>${esc(s.Date || s.date)}</td>
-                            <td>${esc(s.Customer || s.customer)}</td>
-                            <td>${esc(s.Item || s.item)}</td>
-                            <td>${Number(s.Weight || s.weight || 0).toLocaleString()} ك</td>
-                            <td>${Number(s.Value || s.value || 0).toLocaleString()} ج</td>
-                            <td>${Number(s.PaidAmount || s.paidAmount || 0).toLocaleString()} ج</td>
-                            <td><button type="button" class="priv-only" style="background:#5A0817;color:#D4AF37;border:1px solid #D4AF37;border-radius:4px;padding:3px 8px;cursor:pointer;" onclick="editInvoice('${esc(s.InvoiceNo || s.invoiceNo)}')">✏️ تعديل</button> <button type="button" class="priv-only" style="background:#DC2626;color:white;border:none;border-radius:4px;padding:3px 8px;cursor:pointer;" onclick="deleteInvoiceAction('${esc(s.InvoiceNo || s.invoiceNo)}')">🗑️ حذف</button></td>
+                            <td data-label="الفاتورة"><b>${esc(s.InvoiceNo || s.invoiceNo)}</b></td>
+                            <td data-label="التاريخ">${esc(s.Date || s.date)}</td>
+                            <td data-label="العميل">${esc(s.Customer || s.customer)}</td>
+                            <td data-label="الصنف">${esc(s.Item || s.item)}</td>
+                            <td data-label="الوزن">${Number(s.Weight || s.weight || 0).toLocaleString()} ك</td>
+                            <td data-label="الإجمالي">${Number(s.Value || s.value || 0).toLocaleString()} ج</td>
+                            <td data-label="المدفوع">${Number(s.PaidAmount || s.paidAmount || 0).toLocaleString()} ج</td>
+                            <td data-label="إجراء"><button type="button" class="priv-only" style="background:#5A0817;color:#D4AF37;border:1px solid #D4AF37;border-radius:4px;padding:3px 8px;cursor:pointer;" onclick="editInvoice('${esc(s.InvoiceNo || s.invoiceNo)}')">✏️ تعديل</button> <button type="button" class="priv-only" style="background:#DC2626;color:white;border:none;border-radius:4px;padding:3px 8px;cursor:pointer;" onclick="deleteInvoiceAction('${esc(s.InvoiceNo || s.invoiceNo)}')">🗑️ حذف</button></td>
                         </tr>
                     `).join('')}
                 </tbody>
@@ -4833,6 +4974,11 @@ body.busy .submit-btn { opacity: .6; pointer-events: none; }
     };
 
     function renderLockedActions() {
+        // بنود الترخيص المقفولة للتاجر ده — نفس حساب السيرفر اللي بيرفض الأمر بعدين.
+        var deniedLicenceKeys = ${JSON.stringify(deniedActionKeys)};
+        // نفس نص الرسالتين اللي تحت في الملف؛ هنا بنحتاجهم وقت بناء الأزرار (قبل تعريفهم).
+        var upgradeMsg = 'يرجى التواصل مع المطور للترقية';
+        var readOnlyMsg = 'هتبقى متاحة في التحديثات الجاية';
         Object.keys(LOCKED_ACTIONS).forEach(function (tabId) {
             var page = document.getElementById(tabId);
             if (!page) return;
@@ -4843,14 +4989,25 @@ body.busy .submit-btn { opacity: .6; pointer-events: none; }
             bar.style.cssText = 'display:flex;gap:6px;flex-wrap:wrap;margin-top:8px';
             LOCKED_ACTIONS[tabId].forEach(function (pair) {
                 var label = pair[0];
+                var licenceKey = pair[1];
+                var licenceLocked = deniedLicenceKeys.indexOf(licenceKey) !== -1;
                 var b = document.createElement('button');
-                b.setAttribute('data-licence-key', pair[1]);
+                b.setAttribute('data-licence-key', licenceKey);
                 b.type = 'button';
-                b.className = 'btn';
+                b.className = 'btn' + (licenceLocked ? ' lic-locked' : '');
                 b.style.cssText = 'opacity:.45;font-size:12px;padding:7px 10px';
                 b.textContent = '🔒 ' + label;
+                b.title = licenceLocked
+                    ? '«' + label + '» مش ضمن اتفاق الترخيص الحالي — ' + upgradeMsg
+                    : '«' + label + '» مش متاحة على الويب دلوقتي — ' + readOnlyMsg;
                 b.onclick = function () {
-                    alert('«' + label + '» مش متاحة على الويب دلوقتي — هتبقى متاحة في التحديثات الجاية.');
+                    if (licenceLocked) {
+                        // البند المقفول في الترخيص: نفس رسالة الكمبيوتر والموبايل بالحرف.
+                        licenceNotice(label);
+                        return;
+                    }
+
+                    alert('«' + label + '» مش متاحة على الويب دلوقتي — ' + readOnlyMsg);
                 };
                 bar.appendChild(b);
             });

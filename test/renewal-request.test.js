@@ -105,35 +105,62 @@ async function main() {
     ok('وفيه تاريخ الانتهاء', res.json.request.expiry === '2026-12-01', res.json.request.expiry);
     ok('والرد فيه رقم الدعم والواتساب', res.json.support && res.json.support.phone === '01553340404' && res.json.support.whatsapp === 'https://wa.me/201553340404', res.json.support);
 
-    // ---------- ٣) التكرار: نفس الجهاز خلال ٢٤ ساعة مرفوض ----------
+    // ---------- ٣) دبل كليك: دقيقتين بس، مش ٢٤ ساعة ----------
     res = await req('POST', '/api/renewal/request', { agency_key: KEY, machine_id: MACHINE, platform: 'web' });
-    ok('نفس الجهاز تاني: 429', res.status === 429 && res.json && res.json.code === 'renewal_recent', res);
-    ok('والرسالة بتقول استنى كام ساعة وفيها رقم المطور', res.json && res.json.message.includes('ساعة') && res.json.message.includes('01553340404'), res.json && res.json.message);
+    ok('نفس الجهاز في نفس اللحظة: 429 (منع دبل كليك)', res.status === 429 && res.json && res.json.code === 'renewal_duplicate', res);
+    ok('والرسالة بتقول استنى دقيقتين وفيها رقم المطور', res.json && res.json.message.includes('دقيقتين') && res.json.message.includes('01553340404'), res.json && res.json.message);
+
+    // بعد الدقيقتين والطلب لسه مفتوح: بيرجعله نفس الطلب — مفيش طلب جديد ومفيش قفل للعميل
+    const lastKey = `renewal_last:${KEY}:${MACHINE}`;
+    const lastRec = __store.get(lastKey);
+    __store.set(lastKey, { id: lastRec.id, at: new Date(Date.now() - 3 * 60 * 1000).toISOString() });
+    res = await req('POST', '/api/renewal/request', { agency_key: KEY, machine_id: MACHINE, platform: 'web' });
+    ok('طلب لسه مفتوح: نفس الرقم ومفيش طلب جديد', res.status === 200 && res.json.success === true && res.json.reused === true && res.json.request.id === reqId, res);
+    ok('والرسالة بتقول الطلب لسه مفتوح', String(res.json.message).includes('لسه مفتوح'), res.json.message);
 
     // ---------- ٤) جهاز تاني: مسموح ----------
     res = await req('POST', '/api/renewal/request', { agency_key: KEY, machine_id: 'ZZZZ-9999-YYYY-8888', platform: 'mobile', note: 'من الموبايل' });
     ok('جهاز تاني: اتقبل', res.status === 200 && res.json && res.json.success === true, res);
     ok('والمنصة اتسجلت موبايل', res.json.request.platform === 'mobile' && res.json.request.platform_label === 'موبايل');
 
-    // ---------- ٥) بعد ما ال٢٤ ساعة تعدي: مسموح تاني ----------
-    await redis.del(`renewal_last:${KEY}:${MACHINE}`);
-    res = await req('POST', '/api/renewal/request', { agency_key: KEY, machine_id: MACHINE, platform: 'desktop', note: 'طلب تاني بعد يوم' });
-    ok('بعد مرور المدة: طلب جديد اتقبل', res.status === 200 && res.json && res.json.success === true, res);
+    // ---------- ٥) الطلب المرفوض ما بيقفلش العميل: طلب جديد فوراً ----------
+    res = await req('POST', '/api/admin/renewals/decide', { id: reqId, action: 'reject', reason: 'محتاج بيانات' }, { Authorization: 'Bearer ' + TOKEN });
+    ok('رفض الطلب الأول', res.status === 200 && res.json.request.status === 'rejected', res);
+    res = await req('POST', '/api/renewal/request', { agency_key: KEY, machine_id: MACHINE, platform: 'desktop', note: 'طلب تاني بعد الرفض' });
+    ok('بعد الرفض: طلب جديد فوراً برقم جديد', res.status === 200 && res.json.success === true && !res.json.reused && res.json.request.id !== reqId, res);
+    const reqC = res.json.request.id;
+
+    // معتمد جديد: بيرجعله نفس الطلب (مش طلب مكرر)
+    await req('POST', '/api/admin/renewals/decide', { id: reqC, action: 'approve' }, { Authorization: 'Bearer ' + TOKEN });
+    __store.set(lastKey, { id: reqC, at: new Date(Date.now() - 3 * 60 * 1000).toISOString() });
+    res = await req('POST', '/api/renewal/request', { agency_key: KEY, machine_id: MACHINE, platform: 'desktop' });
+    ok('طلب معتمد جديد: نفس الرقم', res.status === 200 && res.json.reused === true && res.json.request.id === reqC, res);
+
+    // معتمد من زمان: ما يمنعش طلب جديد لما الترخيص يخلص تاني
+    __store.set(lastKey, { id: reqC, at: new Date(Date.now() - 2 * 24 * 60 * 60 * 1000).toISOString() });
+    res = await req('POST', '/api/renewal/request', { agency_key: KEY, machine_id: MACHINE, platform: 'desktop', note: 'طلب جديد بعد سنة' });
+    ok('معتمد قديم: طلب جديد مسموح', res.status === 200 && !res.json.reused && res.json.request.id !== reqC, res);
+
+    // الموافقة بتمدّ الترخيص فعلاً (قرار ١٩ ديسمبر) — نرجّعه منتهي عشان اختبار شاشة القفل تحت.
+    const infoAfterApprove = __store.get(`license_info:${KEY}`);
+    if (infoAfterApprove) {
+        __store.set(`license_info:${KEY}`, Object.assign({}, infoAfterApprove, { expiry: '2026-12-01' }));
+    }
 
     // ---------- ٦) الطلبات في لوحة المطوّر ----------
     res = await req('GET', '/api/admin/renewals');
     ok('لقطة الطلبات محمية: بلا رمز إدارة = 401', res.status === 401, res.status);
     res = await req('GET', '/api/admin/renewals', null, { Authorization: 'Bearer ' + TOKEN });
     ok('لقطة الطلبات بترجع', res.status === 200 && res.json && res.json.success === true, res.status);
-    ok('وفيها الطلبات الثلاثة', res.json.count === 3, res.json && res.json.count);
+    ok('وفيها الطلبات الأربعة', res.json.count === 4, res.json && res.json.count);
     const first = (res.json.items || [])[res.json.items.length - 1];
     ok('وأقدم طلب فيه كل الحقول', first && first.id === reqId && first.agency_name === 'وكالة النور للنقل' && first.machine_id === MACHINE && first.platform === 'desktop', first);
     ok('والتاريخ والملاحظة موجودين', first && !!first.at && first.note === 'الترخيص خلص ومحتاج تجديد', first && [first.at, first.note]);
-    ok('والترتيب الأحدث الأول', res.json.items[0].note === 'طلب تاني بعد يوم', res.json.items[0].note);
+    ok('والترتيب الأحدث الأول', res.json.items[0].note === 'طلب جديد بعد سنة', res.json.items[0].note);
 
     // ---------- ٧) السجل العام ----------
     const audit = (__store.get('audit') || []).filter(x => x.action === 'renewal_request');
-    ok('كل طلب ليه سطر في السجل العام', audit.length === 3, audit.length);
+    ok('كل طلب ليه سطر في السجل العام (والمكرر مش طلب)', audit.length === 4, audit.length);
 
     // ---------- ٨) الطلب ما بيمنعش تصدير البيانات ----------
     res = await req('GET', '/api/backup/list?key=' + KEY);

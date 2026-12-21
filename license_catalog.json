@@ -1,995 +1,1754 @@
 {
- "version": 1,
- "note": "كتالوج الصلاحيات الموحّد. الرقم i ثابت للأبد ولا يُعاد استخدامه. أي بند جديد يضاف في الآخر برقم جديد.",
- "always_open": [
-  "Feature_CloudBackup"
- ],
- "tabs": [
-  {
-   "id": 1,
-   "name": "المبيعات ونقطة البيع"
-  },
-  {
-   "id": 2,
-   "name": "ساحة السيارات والأمانات"
-  },
-  {
-   "id": 3,
-   "name": "الخزينة والمشتريات والصناديق"
-  },
-  {
-   "id": 4,
-   "name": "الحسابات المتقدمة والإقفال"
-  },
-  {
-   "id": 5,
-   "name": "البيانات الأساسية والنظام"
-  },
-  {
-   "id": 6,
-   "name": "المنصات (ويب / موبايل / سحابة)"
-  },
-  {
-   "id": 7,
-   "name": "الطباعة والمستندات"
-  },
-  {
-   "id": 8,
-   "name": "أدوات متقدمة"
-  }
- ],
- "items": [
-  {
-   "i": 0,
-   "key": "POS",
-   "tab": 1,
-   "tab_name": "المبيعات ونقطة البيع",
-   "label": "نقطة البيع وسلة الفواتير",
-   "kind": "screen"
-  },
-  {
-   "i": 1,
-   "key": "POS_SaveInvoice",
-   "tab": 1,
-   "tab_name": "المبيعات ونقطة البيع",
-   "label": "حفظ فاتورة جديدة",
-   "kind": "action"
-  },
-  {
-   "i": 2,
-   "key": "POS_ReturnInvoice",
-   "tab": 1,
-   "tab_name": "المبيعات ونقطة البيع",
-   "label": "عمل مرتجع فاتورة",
-   "kind": "action"
-  },
-  {
-   "i": 3,
-   "key": "Sales_DeleteInvoice",
-   "tab": 1,
-   "tab_name": "المبيعات ونقطة البيع",
-   "label": "حذف فاتورة",
-   "kind": "action"
-  },
-  {
-   "i": 4,
-   "key": "Enter_Without_Shift",
-   "tab": 4,
-   "tab_name": "الحسابات المتقدمة والإقفال",
-   "label": "الدخول بدون وردية",
-   "kind": "action"
-  },
-  {
-   "i": 5,
-   "key": "SalesRegister",
-   "tab": 1,
-   "tab_name": "المبيعات ونقطة البيع",
-   "label": "سجل المبيعات واليومية المفصلة",
-   "kind": "screen"
-  },
-  {
-   "i": 6,
-   "key": "Sales_EditInvoice",
-   "tab": 1,
-   "tab_name": "المبيعات ونقطة البيع",
-   "label": "تعديل فاتورة محفوظة",
-   "kind": "action"
-  },
-  {
-   "i": 7,
-   "key": "ZeroPriceInvoices",
-   "tab": 1,
-   "tab_name": "المبيعات ونقطة البيع",
-   "label": "الفواتير الصفرية غير المسعرة",
-   "kind": "screen"
-  },
-  {
-   "i": 8,
-   "key": "ZeroPrice_EditPrice",
-   "tab": 1,
-   "tab_name": "المبيعات ونقطة البيع",
-   "label": "تعديل سعر فاتورة صفرية",
-   "kind": "action"
-  },
-  {
-   "i": 9,
-   "key": "PendingInvoices",
-   "tab": 1,
-   "tab_name": "المبيعات ونقطة البيع",
-   "label": "الفواتير الآجلة والذمم",
-   "kind": "screen"
-  },
-  {
-   "i": 10,
-   "key": "VehicleSupply",
-   "tab": 2,
-   "tab_name": "ساحة السيارات والأمانات",
-   "label": "ساحة توريد وتصفية السيارات",
-   "kind": "screen"
-  },
-  {
-   "i": 11,
-   "key": "Vehicles_Add",
-   "tab": 2,
-   "tab_name": "ساحة السيارات والأمانات",
-   "label": "تسجيل سيارة جديدة",
-   "kind": "action"
-  },
-  {
-   "i": 12,
-   "key": "Vehicles_Edit",
-   "tab": 2,
-   "tab_name": "ساحة السيارات والأمانات",
-   "label": "تعديل بيانات سيارة",
-   "kind": "action"
-  },
-  {
-   "i": 13,
-   "key": "Vehicles_Delete",
-   "tab": 2,
-   "tab_name": "ساحة السيارات والأمانات",
-   "label": "حذف سيارة",
-   "kind": "action"
-  },
-  {
-   "i": 14,
-   "key": "Vehicles_Settle",
-   "tab": 2,
-   "tab_name": "ساحة السيارات والأمانات",
-   "label": "تصفية وصرف السيارة",
-   "kind": "action"
-  },
-  {
-   "i": 15,
-   "key": "Loads",
-   "tab": 2,
-   "tab_name": "ساحة السيارات والأمانات",
-   "label": "تصفية سيارات الأمانة",
-   "kind": "screen"
-  },
-  {
-   "i": 16,
-   "key": "Loads_AddWastage",
-   "tab": 2,
-   "tab_name": "ساحة السيارات والأمانات",
-   "label": "تسجيل هالك على حمولة",
-   "kind": "action"
-  },
-  {
-   "i": 17,
-   "key": "Edit_Settlement_Price",
-   "tab": 2,
-   "tab_name": "ساحة السيارات والأمانات",
-   "label": "تعديل سعر التصفية",
-   "kind": "action"
-  },
-  {
-   "i": 18,
-   "key": "FloorStock",
-   "tab": 2,
-   "tab_name": "ساحة السيارات والأمانات",
-   "label": "جرد بضاعة الأرضية اللحظي",
-   "kind": "screen"
-  },
-  {
-   "i": 19,
-   "key": "Weighbridge",
-   "tab": 2,
-   "tab_name": "ساحة السيارات والأمانات",
-   "label": "ميزان بسكول السيارات",
-   "kind": "screen"
-  },
-  {
-   "i": 20,
-   "key": "Treasury_WeighbridgeTicket",
-   "tab": 2,
-   "tab_name": "ساحة السيارات والأمانات",
-   "label": "تذكرة بسكول (وزن وخصم)",
-   "kind": "action"
-  },
-  {
-   "i": 21,
-   "key": "Collections",
-   "tab": 3,
-   "tab_name": "الخزينة والمشتريات والصناديق",
-   "label": "سندات ومقبوضات التحصيل",
-   "kind": "screen"
-  },
-  {
-   "i": 22,
-   "key": "Collections_Add",
-   "tab": 3,
-   "tab_name": "الخزينة والمشتريات والصناديق",
-   "label": "تحصيل جديد",
-   "kind": "action"
-  },
-  {
-   "i": 23,
-   "key": "Collections_Edit",
-   "tab": 3,
-   "tab_name": "الخزينة والمشتريات والصناديق",
-   "label": "تعديل سند تحصيل",
-   "kind": "action"
-  },
-  {
-   "i": 24,
-   "key": "Collections_Delete",
-   "tab": 3,
-   "tab_name": "الخزينة والمشتريات والصناديق",
-   "label": "حذف سند تحصيل",
-   "kind": "action"
-  },
-  {
-   "i": 25,
-   "key": "Expenses",
-   "tab": 3,
-   "tab_name": "الخزينة والمشتريات والصناديق",
-   "label": "الخزينة والمصروفات والرواتب",
-   "kind": "screen"
-  },
-  {
-   "i": 26,
-   "key": "Expenses_Add",
-   "tab": 3,
-   "tab_name": "الخزينة والمشتريات والصناديق",
-   "label": "مصروف جديد",
-   "kind": "action"
-  },
-  {
-   "i": 27,
-   "key": "Expenses_Edit",
-   "tab": 3,
-   "tab_name": "الخزينة والمشتريات والصناديق",
-   "label": "تعديل مصروف",
-   "kind": "action"
-  },
-  {
-   "i": 28,
-   "key": "Expenses_Delete",
-   "tab": 3,
-   "tab_name": "الخزينة والمشتريات والصناديق",
-   "label": "حذف مصروف",
-   "kind": "action"
-  },
-  {
-   "i": 29,
-   "key": "Treasury_CashInjection",
-   "tab": 3,
-   "tab_name": "الخزينة والمشتريات والصناديق",
-   "label": "حقن أو سحب نقدية من الخزينة",
-   "kind": "action"
-  },
-  {
-   "i": 30,
-   "key": "Crates",
-   "tab": 3,
-   "tab_name": "الخزينة والمشتريات والصناديق",
-   "label": "حركة الصناديق والبرانيك والرهن",
-   "kind": "screen"
-  },
-  {
-   "i": 31,
-   "key": "Crates_Add",
-   "tab": 3,
-   "tab_name": "الخزينة والمشتريات والصناديق",
-   "label": "تسليم صندوق",
-   "kind": "action"
-  },
-  {
-   "i": 32,
-   "key": "Crates_Edit",
-   "tab": 3,
-   "tab_name": "الخزينة والمشتريات والصناديق",
-   "label": "تعديل حركة صندوق",
-   "kind": "action"
-  },
-  {
-   "i": 33,
-   "key": "Crates_Delete",
-   "tab": 3,
-   "tab_name": "الخزينة والمشتريات والصناديق",
-   "label": "حذف حركة صندوق",
-   "kind": "action"
-  },
-  {
-   "i": 34,
-   "key": "BankingAndChecks",
-   "tab": 3,
-   "tab_name": "الخزينة والمشتريات والصناديق",
-   "label": "البنوك والشيكات ومراكز التكلفة",
-   "kind": "screen"
-  },
-  {
-   "i": 35,
-   "key": "Checks_Manage",
-   "tab": 3,
-   "tab_name": "الخزينة والمشتريات والصناديق",
-   "label": "إدارة الشيكات",
-   "kind": "action"
-  },
-  {
-   "i": 36,
-   "key": "SettlementsAndAging",
-   "tab": 4,
-   "tab_name": "الحسابات المتقدمة والإقفال",
-   "label": "التسويات والمقاصة وأعمار الديون",
-   "kind": "screen"
-  },
-  {
-   "i": 37,
-   "key": "Settlements_Execute",
-   "tab": 4,
-   "tab_name": "الحسابات المتقدمة والإقفال",
-   "label": "تنفيذ تسوية أو مقاصة",
-   "kind": "action"
-  },
-  {
-   "i": 38,
-   "key": "AdvancedProfits",
-   "tab": 4,
-   "tab_name": "الحسابات المتقدمة والإقفال",
-   "label": "تحليل الأرباح والإقفال الدوري",
-   "kind": "screen"
-  },
-  {
-   "i": 39,
-   "key": "Fiscal_CloseYear",
-   "tab": 4,
-   "tab_name": "الحسابات المتقدمة والإقفال",
-   "label": "إقفال السنة المالية",
-   "kind": "action"
-  },
-  {
-   "i": 40,
-   "key": "Overdue",
-   "tab": 4,
-   "tab_name": "الحسابات المتقدمة والإقفال",
-   "label": "المتأخرات وسقف الائتمان",
-   "kind": "screen"
-  },
-  {
-   "i": 41,
-   "key": "GeneralLedger",
-   "tab": 4,
-   "tab_name": "الحسابات المتقدمة والإقفال",
-   "label": "دفتر الأستاذ وميزان المراجعة",
-   "kind": "screen"
-  },
-  {
-   "i": 42,
-   "key": "IFRS",
-   "tab": 4,
-   "tab_name": "الحسابات المتقدمة والإقفال",
-   "label": "التقارير المالية المعتمدة IFRS",
-   "kind": "screen"
-  },
-  {
-   "i": 43,
-   "key": "MasterData",
-   "tab": 5,
-   "tab_name": "البيانات الأساسية والنظام",
-   "label": "البيانات الأساسية (عملاء وموردين وأصناف)",
-   "kind": "screen"
-  },
-  {
-   "i": 44,
-   "key": "Master_Customers_Edit",
-   "tab": 5,
-   "tab_name": "البيانات الأساسية والنظام",
-   "label": "تعديل بيانات عميل",
-   "kind": "action"
-  },
-  {
-   "i": 45,
-   "key": "Suppliers_Add",
-   "tab": 5,
-   "tab_name": "البيانات الأساسية والنظام",
-   "label": "إضافة مورد",
-   "kind": "action"
-  },
-  {
-   "i": 46,
-   "key": "Items_Add",
-   "tab": 5,
-   "tab_name": "البيانات الأساسية والنظام",
-   "label": "إضافة صنف",
-   "kind": "action"
-  },
-  {
-   "i": 47,
-   "key": "Grades_Add",
-   "tab": 5,
-   "tab_name": "البيانات الأساسية والنظام",
-   "label": "إضافة درجة",
-   "kind": "action"
-  },
-  {
-   "i": 48,
-   "key": "CrateTypes_Add",
-   "tab": 3,
-   "tab_name": "الخزينة والمشتريات والصناديق",
-   "label": "إضافة نوع صندوق",
-   "kind": "action"
-  },
-  {
-   "i": 49,
-   "key": "Master_Suppliers_Edit",
-   "tab": 5,
-   "tab_name": "البيانات الأساسية والنظام",
-   "label": "تعديل بيانات مورد",
-   "kind": "action"
-  },
-  {
-   "i": 50,
-   "key": "Suppliers_Update",
-   "tab": 5,
-   "tab_name": "البيانات الأساسية والنظام",
-   "label": "تعديل مورد",
-   "kind": "action"
-  },
-  {
-   "i": 51,
-   "key": "Items_Update",
-   "tab": 5,
-   "tab_name": "البيانات الأساسية والنظام",
-   "label": "تعديل صنف",
-   "kind": "action"
-  },
-  {
-   "i": 52,
-   "key": "CrateTypes_Update",
-   "tab": 3,
-   "tab_name": "الخزينة والمشتريات والصناديق",
-   "label": "تعديل نوع صندوق",
-   "kind": "action"
-  },
-  {
-   "i": 53,
-   "key": "MasterData_Delete",
-   "tab": 5,
-   "tab_name": "البيانات الأساسية والنظام",
-   "label": "حذف من البيانات الأساسية",
-   "kind": "action"
-  },
-  {
-   "i": 54,
-   "key": "Suppliers_Delete",
-   "tab": 5,
-   "tab_name": "البيانات الأساسية والنظام",
-   "label": "حذف مورد",
-   "kind": "action"
-  },
-  {
-   "i": 55,
-   "key": "Items_Delete",
-   "tab": 5,
-   "tab_name": "البيانات الأساسية والنظام",
-   "label": "حذف صنف",
-   "kind": "action"
-  },
-  {
-   "i": 56,
-   "key": "Grades_Delete",
-   "tab": 5,
-   "tab_name": "البيانات الأساسية والنظام",
-   "label": "حذف درجة",
-   "kind": "action"
-  },
-  {
-   "i": 57,
-   "key": "CrateTypes_Delete",
-   "tab": 3,
-   "tab_name": "الخزينة والمشتريات والصناديق",
-   "label": "حذف نوع صندوق",
-   "kind": "action"
-  },
-  {
-   "i": 58,
-   "key": "ShiftHistory",
-   "tab": 5,
-   "tab_name": "البيانات الأساسية والنظام",
-   "label": "أرشيف الورديات واليوميات",
-   "kind": "screen"
-  },
-  {
-   "i": 59,
-   "key": "Shift_Reopen",
-   "tab": 4,
-   "tab_name": "الحسابات المتقدمة والإقفال",
-   "label": "إعادة فتح وردية مقفولة",
-   "kind": "action"
-  },
-  {
-   "i": 60,
-   "key": "ShiftVarianceDecide",
-   "tab": 5,
-   "tab_name": "البيانات الأساسية والنظام",
-   "label": "فروق الورديات المعلّقة",
-   "kind": "screen"
-  },
-  {
-   "i": 61,
-   "key": "Archive",
-   "tab": 5,
-   "tab_name": "البيانات الأساسية والنظام",
-   "label": "أرشيف العمليات والقيود المحذوفة",
-   "kind": "screen"
-  },
-  {
-   "i": 62,
-   "key": "Manual_Archive",
-   "tab": 5,
-   "tab_name": "البيانات الأساسية والنظام",
-   "label": "ترحيل يدوي للأرشيف",
-   "kind": "action"
-  },
-  {
-   "i": 63,
-   "key": "AuditLogs",
-   "tab": 5,
-   "tab_name": "البيانات الأساسية والنظام",
-   "label": "سجل الرقابة وتتبع الحركات",
-   "kind": "screen"
-  },
-  {
-   "i": 64,
-   "key": "Settings",
-   "tab": 5,
-   "tab_name": "البيانات الأساسية والنظام",
-   "label": "لوحة الإعدادات العامة",
-   "kind": "screen"
-  },
-  {
-   "i": 65,
-   "key": "Users_Add",
-   "tab": 5,
-   "tab_name": "البيانات الأساسية والنظام",
-   "label": "إضافة مستخدم",
-   "kind": "action"
-  },
-  {
-   "i": 66,
-   "key": "Users_Update",
-   "tab": 5,
-   "tab_name": "البيانات الأساسية والنظام",
-   "label": "تعديل مستخدم",
-   "kind": "action"
-  },
-  {
-   "i": 67,
-   "key": "Users_Delete",
-   "tab": 5,
-   "tab_name": "البيانات الأساسية والنظام",
-   "label": "حذف مستخدم",
-   "kind": "action"
-  },
-  {
-   "i": 68,
-   "key": "Day_Freeze",
-   "tab": 4,
-   "tab_name": "الحسابات المتقدمة والإقفال",
-   "label": "تجميد اليومية",
-   "kind": "action"
-  },
-  {
-   "i": 69,
-   "key": "AI_Studio",
-   "tab": 8,
-   "tab_name": "أدوات متقدمة",
-   "label": "استوديو المطور والذكاء الاصطناعي",
-   "kind": "screen"
-  },
-  {
-   "i": 70,
-   "key": "AI_Train",
-   "tab": 8,
-   "tab_name": "أدوات متقدمة",
-   "label": "تدريب الذكاء الاصطناعي",
-   "kind": "action"
-  },
-  {
-   "i": 71,
-   "key": "AI_FixRules",
-   "tab": 8,
-   "tab_name": "أدوات متقدمة",
-   "label": "إصلاح قواعد الذكاء الاصطناعي",
-   "kind": "action"
-  },
-  {
-   "i": 72,
-   "key": "AI_Reset",
-   "tab": 8,
-   "tab_name": "أدوات متقدمة",
-   "label": "تصفير الذكاء الاصطناعي",
-   "kind": "action"
-  },
-  {
-   "i": 73,
-   "key": "Run_SQL",
-   "tab": 5,
-   "tab_name": "البيانات الأساسية والنظام",
-   "label": "تنفيذ أوامر SQL",
-   "kind": "action"
-  },
-  {
-   "i": 74,
-   "key": "Employees_Add",
-   "tab": 5,
-   "tab_name": "البيانات الأساسية والنظام",
-   "label": "إضافة موظف",
-   "kind": "action"
-  },
-  {
-   "i": 75,
-   "key": "Employees_Update",
-   "tab": 5,
-   "tab_name": "البيانات الأساسية والنظام",
-   "label": "تعديل موظف",
-   "kind": "action"
-  },
-  {
-   "i": 76,
-   "key": "Employees_Delete",
-   "tab": 5,
-   "tab_name": "البيانات الأساسية والنظام",
-   "label": "حذف موظف",
-   "kind": "action"
-  },
-  {
-   "i": 77,
-   "key": "Expenses_PaySalary",
-   "tab": 3,
-   "tab_name": "الخزينة والمشتريات والصناديق",
-   "label": "صرف رواتب الموظفين",
-   "kind": "action"
-  },
-  {
-   "i": 78,
-   "key": "Purchases_Add",
-   "tab": 3,
-   "tab_name": "الخزينة والمشتريات والصناديق",
-   "label": "فاتورة مشتريات",
-   "kind": "action"
-  },
-  {
-   "i": 79,
-   "key": "Purchases_Delete",
-   "tab": 3,
-   "tab_name": "الخزينة والمشتريات والصناديق",
-   "label": "حذف فاتورة مشتريات",
-   "kind": "action"
-  },
-  {
-   "i": 80,
-   "key": "Treasury_PaymentVoucher",
-   "tab": 3,
-   "tab_name": "الخزينة والمشتريات والصناديق",
-   "label": "سند صرف من الخزينة",
-   "kind": "action"
-  },
-  {
-   "i": 81,
-   "key": "Shift_OpenClose",
-   "tab": 4,
-   "tab_name": "الحسابات المتقدمة والإقفال",
-   "label": "فتح وتقفيل وردية",
-   "kind": "action"
-  },
-  {
-   "i": 82,
-   "key": "Banking_AccountsManage",
-   "tab": 3,
-   "tab_name": "الخزينة والمشتريات والصناديق",
-   "label": "إدارة الحسابات البنكية",
-   "kind": "action"
-  },
-  {
-   "i": 83,
-   "key": "CustomScreens_Create",
-   "tab": 8,
-   "tab_name": "أدوات متقدمة",
-   "label": "إنشاء شاشة مخصصة",
-   "kind": "action"
-  },
-  {
-   "i": 84,
-   "key": "CustomScreens_Data",
-   "tab": 8,
-   "tab_name": "أدوات متقدمة",
-   "label": "إدخال بيانات شاشة مخصصة",
-   "kind": "action"
-  },
-  {
-   "i": 85,
-   "key": "CustomScreens_Delete",
-   "tab": 8,
-   "tab_name": "أدوات متقدمة",
-   "label": "حذف شاشة مخصصة",
-   "kind": "action"
-  },
-  {
-   "i": 86,
-   "key": "Vehicles_Advance",
-   "tab": 2,
-   "tab_name": "ساحة السيارات والأمانات",
-   "label": "صرف سلفة على سيارة",
-   "kind": "action"
-  },
-  {
-   "i": 87,
-   "key": "Vehicles_Transfer",
-   "tab": 2,
-   "tab_name": "ساحة السيارات والأمانات",
-   "label": "تحويل سيارة لعميل",
-   "kind": "action"
-  },
-  {
-   "i": 88,
-   "key": "Vehicles_Archive",
-   "tab": 2,
-   "tab_name": "ساحة السيارات والأمانات",
-   "label": "أرشفة سيارة",
-   "kind": "action"
-  },
-  {
-   "i": 89,
-   "key": "Archive_Restore",
-   "tab": 4,
-   "tab_name": "الحسابات المتقدمة والإقفال",
-   "label": "استرجاع من أرشيف العمليات",
-   "kind": "action"
-  },
-  {
-   "i": 90,
-   "key": "Archive_RestoreEntry",
-   "tab": 4,
-   "tab_name": "الحسابات المتقدمة والإقفال",
-   "label": "استرجاع قيد من الأرشيف",
-   "kind": "action"
-  },
-  {
-   "i": 91,
-   "key": "Day_Reopen",
-   "tab": 4,
-   "tab_name": "الحسابات المتقدمة والإقفال",
-   "label": "إلغاء تجميد يومية",
-   "kind": "action"
-  },
-  {
-   "i": 92,
-   "key": "Backup_Create",
-   "tab": 5,
-   "tab_name": "البيانات الأساسية والنظام",
-   "label": "إنشاء نسخة احتياطية محلية",
-   "kind": "action"
-  },
-  {
-   "i": 93,
-   "key": "Backup_Restore",
-   "tab": 5,
-   "tab_name": "البيانات الأساسية والنظام",
-   "label": "استرجاع نسخة احتياطية محلية",
-   "kind": "action"
-  },
-  {
-   "i": 94,
-   "key": "Import_Excel",
-   "tab": 5,
-   "tab_name": "البيانات الأساسية والنظام",
-   "label": "استيراد بيانات من Excel",
-   "kind": "action"
-  },
-  {
-   "i": 95,
-   "key": "Settings_Identity",
-   "tab": 5,
-   "tab_name": "البيانات الأساسية والنظام",
-   "label": "إعدادات الهوية التجارية",
-   "kind": "action"
-  },
-  {
-   "i": 96,
-   "key": "Settings_Printers",
-   "tab": 5,
-   "tab_name": "البيانات الأساسية والنظام",
-   "label": "إعدادات الطابعات",
-   "kind": "action"
-  },
-  {
-   "i": 97,
-   "key": "Settings_InvoiceDesigner",
-   "tab": 5,
-   "tab_name": "البيانات الأساسية والنظام",
-   "label": "مصمم الفواتير والقوالب",
-   "kind": "action"
-  },
-  {
-   "i": 98,
-   "key": "Settings_CloudSync",
-   "tab": 6,
-   "tab_name": "المنصات (ويب / موبايل / سحابة)",
-   "label": "المزامنة السحابية",
-   "kind": "action"
-  },
-  {
-   "i": 99,
-   "key": "Settings_Scales",
-   "tab": 5,
-   "tab_name": "البيانات الأساسية والنظام",
-   "label": "إعداد الموازين",
-   "kind": "action"
-  },
-  {
-   "i": 100,
-   "key": "Settings_Users",
-   "tab": 5,
-   "tab_name": "البيانات الأساسية والنظام",
-   "label": "إدارة المستخدمين والصلاحيات",
-   "kind": "action"
-  },
-  {
-   "i": 101,
-   "key": "Devices_Approve",
-   "tab": 5,
-   "tab_name": "البيانات الأساسية والنظام",
-   "label": "اعتماد أجهزة الموبايل",
-   "kind": "action"
-  },
-  {
-   "i": 102,
-   "key": "Print_Docs",
-   "tab": 7,
-   "tab_name": "الطباعة والمستندات",
-   "label": "طباعة المستندات",
-   "kind": "action"
-  },
-  {
-   "i": 103,
-   "key": "Export_Excel",
-   "tab": 7,
-   "tab_name": "الطباعة والمستندات",
-   "label": "تصدير Excel",
-   "kind": "action"
-  },
-  {
-   "i": 104,
-   "key": "Reports_DaySummary",
-   "tab": 4,
-   "tab_name": "الحسابات المتقدمة والإقفال",
-   "label": "ملخص اليوم (يومية المبيعات)",
-   "kind": "action"
-  },
-  {
-   "i": 105,
-   "key": "View_Dashboard_Profits",
-   "tab": 4,
-   "tab_name": "الحسابات المتقدمة والإقفال",
-   "label": "أرباح لوحة المعلومات (شاشة البداية)",
-   "kind": "action"
-  },
-  {
-   "i": 106,
-   "key": "DeletedRecords",
-   "tab": 5,
-   "tab_name": "البيانات الأساسية والنظام",
-   "label": "سجل المحذوفات واسترجاع البيانات الأساسية",
-   "kind": "action"
-  },
-  {
-   "i": 107,
-   "key": "Feature_Web",
-   "tab": 6,
-   "tab_name": "المنصات (ويب / موبايل / سحابة)",
-   "label": "بوابة الويب (فتح البرنامج من المتصفح)",
-   "kind": "feature"
-  },
-  {
-   "i": 108,
-   "key": "Feature_Mobile",
-   "tab": 6,
-   "tab_name": "المنصات (ويب / موبايل / سحابة)",
-   "label": "تطبيق الموبايل",
-   "kind": "feature"
-  },
-  {
-   "i": 109,
-   "key": "Feature_CloudArchive",
-   "tab": 6,
-   "tab_name": "المنصات (ويب / موبايل / سحابة)",
-   "label": "الأرشيف السحابي (صور وملفات المستندات)",
-   "kind": "feature"
-  },
-  {
-   "i": 110,
-   "key": "Feature_Thermal80",
-   "tab": 7,
-   "tab_name": "الطباعة والمستندات",
-   "label": "طباعة حرارية ٨٠ مم",
-   "kind": "feature"
-  },
-  {
-   "i": 111,
-   "key": "Feature_PrintA4",
-   "tab": 7,
-   "tab_name": "الطباعة والمستندات",
-   "label": "طباعة مقاس A4",
-   "kind": "feature"
-  },
-  {
-   "i": 112,
-   "key": "Feature_PrintA5",
-   "tab": 7,
-   "tab_name": "الطباعة والمستندات",
-   "label": "طباعة مقاس A5",
-   "kind": "feature"
-  },
-  {
-   "i": 113,
-   "key": "Feature_PrintArchive",
-   "tab": 7,
-   "tab_name": "الطباعة والمستندات",
-   "label": "أرشيف الطباعة PDF",
-   "kind": "feature"
-  },
-  {
-   "i": 114,
-   "key": "Feature_WhatsApp",
-   "tab": 8,
-   "tab_name": "أدوات متقدمة",
-   "label": "إرسال المستندات على واتساب",
-   "kind": "feature"
-  },
-  {
-   "i": 115,
-   "key": "Feature_EInvoice",
-   "tab": 8,
-   "tab_name": "أدوات متقدمة",
-   "label": "الفاتورة الإلكترونية (ETA)",
-   "kind": "feature"
-  },
-  {
-   "i": 116,
-   "key": "Settings_Vat",
-   "tab": 5,
-   "tab_name": "البيانات الأساسية والنظام",
-   "label": "إعدادات الضريبة والقيمة المضافة",
-   "kind": "action"
-  },
-  {
-   "i": 117,
-   "key": "Notifications",
-   "tab": 5,
-   "tab_name": "البيانات الأساسية والنظام",
-   "label": "تبويب التنبيهات",
-   "kind": "screen"
-  },
-  {
-   "i": 118,
-   "key": "PostingRules",
-   "tab": 5,
-   "tab_name": "البيانات الأساسية والنظام",
-   "label": "قواعد الترحيل",
-   "kind": "action"
-  }
- ]
+  "version": 1,
+  "note": "كتالوج الصلاحيات الموحّد. الرقم i ثابت للأبد ولا يُعاد استخدامه. أي بند جديد يضاف في الآخر برقم جديد.",
+  "always_open": [
+    "Feature_CloudBackup"
+  ],
+  "tabs": [
+    {
+      "id": 1,
+      "name": "١) العمل اليومي"
+    },
+    {
+      "id": 2,
+      "name": "٢) البيانات الأساسية"
+    },
+    {
+      "id": 3,
+      "name": "٣) سيارات الأمانة"
+    },
+    {
+      "id": 4,
+      "name": "٤) التقارير"
+    },
+    {
+      "id": 5,
+      "name": "٥) الإدارة والرقابة"
+    },
+    {
+      "id": 6,
+      "name": "٦) الإعدادات"
+    }
+  ],
+  "items": [
+    {
+      "i": 0,
+      "key": "POS",
+      "tab": 1,
+      "tab_name": "١) العمل اليومي",
+      "label": "نقطة البيع وسلة الفواتير",
+      "kind": "screen",
+      "parent": ""
+    },
+    {
+      "i": 1,
+      "key": "POS_SaveInvoice",
+      "tab": 1,
+      "tab_name": "١) العمل اليومي",
+      "label": "حفظ فاتورة جديدة",
+      "kind": "action",
+      "parent": "POS"
+    },
+    {
+      "i": 2,
+      "key": "POS_ReturnInvoice",
+      "tab": 1,
+      "tab_name": "١) العمل اليومي",
+      "label": "عمل مرتجع فاتورة",
+      "kind": "action",
+      "parent": "POS"
+    },
+    {
+      "i": 3,
+      "key": "Sales_DeleteInvoice",
+      "tab": 1,
+      "tab_name": "١) العمل اليومي",
+      "label": "حذف فاتورة",
+      "kind": "action",
+      "parent": ""
+    },
+    {
+      "i": 4,
+      "key": "Enter_Without_Shift",
+      "tab": 1,
+      "tab_name": "١) العمل اليومي",
+      "label": "الدخول بدون وردية",
+      "kind": "action",
+      "parent": ""
+    },
+    {
+      "i": 5,
+      "key": "SalesRegister",
+      "tab": 4,
+      "tab_name": "٤) التقارير",
+      "label": "سجل المبيعات واليومية المفصلة",
+      "kind": "screen",
+      "parent": ""
+    },
+    {
+      "i": 6,
+      "key": "Sales_EditInvoice",
+      "tab": 1,
+      "tab_name": "١) العمل اليومي",
+      "label": "تعديل فاتورة محفوظة",
+      "kind": "action",
+      "parent": ""
+    },
+    {
+      "i": 7,
+      "key": "ZeroPriceInvoices",
+      "tab": 1,
+      "tab_name": "١) العمل اليومي",
+      "label": "الفواتير الصفرية غير المسعرة",
+      "kind": "screen",
+      "parent": ""
+    },
+    {
+      "i": 8,
+      "key": "ZeroPrice_EditPrice",
+      "tab": 1,
+      "tab_name": "١) العمل اليومي",
+      "label": "تعديل سعر فاتورة صفرية",
+      "kind": "action",
+      "parent": ""
+    },
+    {
+      "i": 9,
+      "key": "PendingInvoices",
+      "tab": 1,
+      "tab_name": "١) العمل اليومي",
+      "label": "الفواتير الآجلة والذمم",
+      "kind": "screen",
+      "parent": ""
+    },
+    {
+      "i": 10,
+      "key": "VehicleSupply",
+      "tab": 3,
+      "tab_name": "٣) سيارات الأمانة",
+      "label": "ساحة توريد وتصفية السيارات",
+      "kind": "screen",
+      "parent": ""
+    },
+    {
+      "i": 11,
+      "key": "Vehicles_Add",
+      "tab": 3,
+      "tab_name": "٣) سيارات الأمانة",
+      "label": "تسجيل سيارة جديدة",
+      "kind": "action",
+      "parent": ""
+    },
+    {
+      "i": 12,
+      "key": "Vehicles_Edit",
+      "tab": 3,
+      "tab_name": "٣) سيارات الأمانة",
+      "label": "تعديل بيانات سيارة",
+      "kind": "action",
+      "parent": ""
+    },
+    {
+      "i": 13,
+      "key": "Vehicles_Delete",
+      "tab": 3,
+      "tab_name": "٣) سيارات الأمانة",
+      "label": "حذف سيارة",
+      "kind": "action",
+      "parent": ""
+    },
+    {
+      "i": 14,
+      "key": "Vehicles_Settle",
+      "tab": 3,
+      "tab_name": "٣) سيارات الأمانة",
+      "label": "تصفية وصرف السيارة",
+      "kind": "action",
+      "parent": ""
+    },
+    {
+      "i": 15,
+      "key": "Loads",
+      "tab": 3,
+      "tab_name": "٣) سيارات الأمانة",
+      "label": "تصفية سيارات الأمانة",
+      "kind": "screen",
+      "parent": ""
+    },
+    {
+      "i": 16,
+      "key": "Loads_AddWastage",
+      "tab": 3,
+      "tab_name": "٣) سيارات الأمانة",
+      "label": "تسجيل هالك على حمولة",
+      "kind": "action",
+      "parent": "Loads"
+    },
+    {
+      "i": 17,
+      "key": "Edit_Settlement_Price",
+      "tab": 3,
+      "tab_name": "٣) سيارات الأمانة",
+      "label": "تعديل سعر التصفية",
+      "kind": "action",
+      "parent": ""
+    },
+    {
+      "i": 18,
+      "key": "FloorStock",
+      "tab": 3,
+      "tab_name": "٣) سيارات الأمانة",
+      "label": "جرد بضاعة الأرضية اللحظي",
+      "kind": "screen",
+      "parent": ""
+    },
+    {
+      "i": 19,
+      "key": "Weighbridge",
+      "tab": 3,
+      "tab_name": "٣) سيارات الأمانة",
+      "label": "ميزان بسكول السيارات",
+      "kind": "screen",
+      "parent": ""
+    },
+    {
+      "i": 20,
+      "key": "Treasury_WeighbridgeTicket",
+      "tab": 3,
+      "tab_name": "٣) سيارات الأمانة",
+      "label": "تذكرة بسكول (وزن وخصم)",
+      "kind": "action",
+      "parent": ""
+    },
+    {
+      "i": 21,
+      "key": "Collections",
+      "tab": 1,
+      "tab_name": "١) العمل اليومي",
+      "label": "سندات ومقبوضات التحصيل",
+      "kind": "screen",
+      "parent": ""
+    },
+    {
+      "i": 22,
+      "key": "Collections_Add",
+      "tab": 1,
+      "tab_name": "١) العمل اليومي",
+      "label": "تحصيل جديد",
+      "kind": "action",
+      "parent": "Collections"
+    },
+    {
+      "i": 23,
+      "key": "Collections_Edit",
+      "tab": 1,
+      "tab_name": "١) العمل اليومي",
+      "label": "تعديل سند تحصيل",
+      "kind": "action",
+      "parent": "Collections"
+    },
+    {
+      "i": 24,
+      "key": "Collections_Delete",
+      "tab": 1,
+      "tab_name": "١) العمل اليومي",
+      "label": "حذف سند تحصيل",
+      "kind": "action",
+      "parent": "Collections"
+    },
+    {
+      "i": 25,
+      "key": "Expenses",
+      "tab": 1,
+      "tab_name": "١) العمل اليومي",
+      "label": "الخزينة والمصروفات والرواتب",
+      "kind": "screen",
+      "parent": ""
+    },
+    {
+      "i": 26,
+      "key": "Expenses_Add",
+      "tab": 1,
+      "tab_name": "١) العمل اليومي",
+      "label": "مصروف جديد",
+      "kind": "action",
+      "parent": "Expenses"
+    },
+    {
+      "i": 27,
+      "key": "Expenses_Edit",
+      "tab": 1,
+      "tab_name": "١) العمل اليومي",
+      "label": "تعديل مصروف",
+      "kind": "action",
+      "parent": "Expenses"
+    },
+    {
+      "i": 28,
+      "key": "Expenses_Delete",
+      "tab": 1,
+      "tab_name": "١) العمل اليومي",
+      "label": "حذف مصروف",
+      "kind": "action",
+      "parent": "Expenses"
+    },
+    {
+      "i": 29,
+      "key": "Treasury_CashInjection",
+      "tab": 1,
+      "tab_name": "١) العمل اليومي",
+      "label": "حقن أو سحب نقدية من الخزينة",
+      "kind": "action",
+      "parent": ""
+    },
+    {
+      "i": 30,
+      "key": "Crates",
+      "tab": 1,
+      "tab_name": "١) العمل اليومي",
+      "label": "حركة الصناديق والبرانيك والرهن",
+      "kind": "screen",
+      "parent": ""
+    },
+    {
+      "i": 31,
+      "key": "Crates_Add",
+      "tab": 1,
+      "tab_name": "١) العمل اليومي",
+      "label": "تسليم صندوق",
+      "kind": "action",
+      "parent": "Crates"
+    },
+    {
+      "i": 32,
+      "key": "Crates_Edit",
+      "tab": 1,
+      "tab_name": "١) العمل اليومي",
+      "label": "تعديل حركة صندوق",
+      "kind": "action",
+      "parent": "Crates"
+    },
+    {
+      "i": 33,
+      "key": "Crates_Delete",
+      "tab": 1,
+      "tab_name": "١) العمل اليومي",
+      "label": "حذف حركة صندوق",
+      "kind": "action",
+      "parent": "Crates"
+    },
+    {
+      "i": 34,
+      "key": "BankingAndChecks",
+      "tab": 2,
+      "tab_name": "٢) البيانات الأساسية",
+      "label": "البنوك والشيكات ومراكز التكلفة",
+      "kind": "screen",
+      "parent": ""
+    },
+    {
+      "i": 35,
+      "key": "Checks_Manage",
+      "tab": 2,
+      "tab_name": "٢) البيانات الأساسية",
+      "label": "إدارة الشيكات",
+      "kind": "action",
+      "parent": ""
+    },
+    {
+      "i": 36,
+      "key": "SettlementsAndAging",
+      "tab": 4,
+      "tab_name": "٤) التقارير",
+      "label": "التسويات والمقاصة وأعمار الديون",
+      "kind": "screen",
+      "parent": ""
+    },
+    {
+      "i": 37,
+      "key": "Settlements_Execute",
+      "tab": 4,
+      "tab_name": "٤) التقارير",
+      "label": "تنفيذ تسوية أو مقاصة",
+      "kind": "action",
+      "parent": ""
+    },
+    {
+      "i": 38,
+      "key": "AdvancedProfits",
+      "tab": 4,
+      "tab_name": "٤) التقارير",
+      "label": "تحليل الأرباح والإقفال الدوري",
+      "kind": "screen",
+      "parent": ""
+    },
+    {
+      "i": 39,
+      "key": "Fiscal_CloseYear",
+      "tab": 4,
+      "tab_name": "٤) التقارير",
+      "label": "إقفال السنة المالية",
+      "kind": "action",
+      "parent": ""
+    },
+    {
+      "i": 40,
+      "key": "Overdue",
+      "tab": 2,
+      "tab_name": "٢) البيانات الأساسية",
+      "label": "المتأخرات وسقف الائتمان",
+      "kind": "screen",
+      "parent": ""
+    },
+    {
+      "i": 41,
+      "key": "GeneralLedger",
+      "tab": 4,
+      "tab_name": "٤) التقارير",
+      "label": "دفتر الأستاذ وميزان المراجعة",
+      "kind": "screen",
+      "parent": ""
+    },
+    {
+      "i": 42,
+      "key": "IFRS",
+      "tab": 4,
+      "tab_name": "٤) التقارير",
+      "label": "التقارير المالية المعتمدة IFRS",
+      "kind": "screen",
+      "parent": ""
+    },
+    {
+      "i": 43,
+      "key": "MasterData",
+      "tab": 2,
+      "tab_name": "٢) البيانات الأساسية",
+      "label": "البيانات الأساسية (عملاء وموردين وأصناف)",
+      "kind": "screen",
+      "parent": ""
+    },
+    {
+      "i": 44,
+      "key": "Master_Customers_Edit",
+      "tab": 2,
+      "tab_name": "٢) البيانات الأساسية",
+      "label": "تعديل بيانات عميل",
+      "kind": "action",
+      "parent": ""
+    },
+    {
+      "i": 45,
+      "key": "Suppliers_Add",
+      "tab": 2,
+      "tab_name": "٢) البيانات الأساسية",
+      "label": "إضافة مورد",
+      "kind": "action",
+      "parent": ""
+    },
+    {
+      "i": 46,
+      "key": "Items_Add",
+      "tab": 2,
+      "tab_name": "٢) البيانات الأساسية",
+      "label": "إضافة صنف",
+      "kind": "action",
+      "parent": ""
+    },
+    {
+      "i": 47,
+      "key": "Grades_Add",
+      "tab": 2,
+      "tab_name": "٢) البيانات الأساسية",
+      "label": "إضافة درجة",
+      "kind": "action",
+      "parent": ""
+    },
+    {
+      "i": 48,
+      "key": "CrateTypes_Add",
+      "tab": 2,
+      "tab_name": "٢) البيانات الأساسية",
+      "label": "إضافة نوع صندوق",
+      "kind": "action",
+      "parent": ""
+    },
+    {
+      "i": 49,
+      "key": "Master_Suppliers_Edit",
+      "tab": 2,
+      "tab_name": "٢) البيانات الأساسية",
+      "label": "تعديل بيانات مورد",
+      "kind": "action",
+      "parent": ""
+    },
+    {
+      "i": 50,
+      "key": "Suppliers_Update",
+      "tab": 2,
+      "tab_name": "٢) البيانات الأساسية",
+      "label": "تعديل مورد",
+      "kind": "action",
+      "parent": ""
+    },
+    {
+      "i": 51,
+      "key": "Items_Update",
+      "tab": 2,
+      "tab_name": "٢) البيانات الأساسية",
+      "label": "تعديل صنف",
+      "kind": "action",
+      "parent": ""
+    },
+    {
+      "i": 52,
+      "key": "CrateTypes_Update",
+      "tab": 2,
+      "tab_name": "٢) البيانات الأساسية",
+      "label": "تعديل نوع صندوق",
+      "kind": "action",
+      "parent": ""
+    },
+    {
+      "i": 53,
+      "key": "MasterData_Delete",
+      "tab": 2,
+      "tab_name": "٢) البيانات الأساسية",
+      "label": "حذف من البيانات الأساسية",
+      "kind": "action",
+      "parent": "MasterData"
+    },
+    {
+      "i": 54,
+      "key": "Suppliers_Delete",
+      "tab": 2,
+      "tab_name": "٢) البيانات الأساسية",
+      "label": "حذف مورد",
+      "kind": "action",
+      "parent": ""
+    },
+    {
+      "i": 55,
+      "key": "Items_Delete",
+      "tab": 2,
+      "tab_name": "٢) البيانات الأساسية",
+      "label": "حذف صنف",
+      "kind": "action",
+      "parent": ""
+    },
+    {
+      "i": 56,
+      "key": "Grades_Delete",
+      "tab": 2,
+      "tab_name": "٢) البيانات الأساسية",
+      "label": "حذف درجة",
+      "kind": "action",
+      "parent": ""
+    },
+    {
+      "i": 57,
+      "key": "CrateTypes_Delete",
+      "tab": 2,
+      "tab_name": "٢) البيانات الأساسية",
+      "label": "حذف نوع صندوق",
+      "kind": "action",
+      "parent": ""
+    },
+    {
+      "i": 58,
+      "key": "ShiftHistory",
+      "tab": 5,
+      "tab_name": "٥) الإدارة والرقابة",
+      "label": "أرشيف الورديات واليوميات",
+      "kind": "screen",
+      "parent": ""
+    },
+    {
+      "i": 59,
+      "key": "Shift_Reopen",
+      "tab": 5,
+      "tab_name": "٥) الإدارة والرقابة",
+      "label": "إعادة فتح وردية مقفولة",
+      "kind": "action",
+      "parent": ""
+    },
+    {
+      "i": 60,
+      "key": "ShiftVarianceDecide",
+      "tab": 5,
+      "tab_name": "٥) الإدارة والرقابة",
+      "label": "فروق الورديات المعلّقة",
+      "kind": "screen",
+      "parent": ""
+    },
+    {
+      "i": 61,
+      "key": "Archive",
+      "tab": 5,
+      "tab_name": "٥) الإدارة والرقابة",
+      "label": "أرشيف العمليات والقيود المحذوفة",
+      "kind": "screen",
+      "parent": ""
+    },
+    {
+      "i": 62,
+      "key": "Manual_Archive",
+      "tab": 5,
+      "tab_name": "٥) الإدارة والرقابة",
+      "label": "ترحيل يدوي للأرشيف",
+      "kind": "action",
+      "parent": ""
+    },
+    {
+      "i": 63,
+      "key": "AuditLogs",
+      "tab": 5,
+      "tab_name": "٥) الإدارة والرقابة",
+      "label": "سجل الرقابة وتتبع الحركات",
+      "kind": "screen",
+      "parent": ""
+    },
+    {
+      "i": 64,
+      "key": "Settings",
+      "tab": 6,
+      "tab_name": "٦) الإعدادات",
+      "label": "لوحة الإعدادات العامة",
+      "kind": "screen",
+      "parent": ""
+    },
+    {
+      "i": 65,
+      "key": "Users_Add",
+      "tab": 5,
+      "tab_name": "٥) الإدارة والرقابة",
+      "label": "إضافة مستخدم",
+      "kind": "action",
+      "parent": ""
+    },
+    {
+      "i": 66,
+      "key": "Users_Update",
+      "tab": 5,
+      "tab_name": "٥) الإدارة والرقابة",
+      "label": "تعديل مستخدم",
+      "kind": "action",
+      "parent": ""
+    },
+    {
+      "i": 67,
+      "key": "Users_Delete",
+      "tab": 5,
+      "tab_name": "٥) الإدارة والرقابة",
+      "label": "حذف مستخدم",
+      "kind": "action",
+      "parent": ""
+    },
+    {
+      "i": 68,
+      "key": "Day_Freeze",
+      "tab": 5,
+      "tab_name": "٥) الإدارة والرقابة",
+      "label": "تجميد اليومية",
+      "kind": "action",
+      "parent": ""
+    },
+    {
+      "i": 69,
+      "key": "AI_Studio",
+      "tab": 5,
+      "tab_name": "٥) الإدارة والرقابة",
+      "label": "استوديو المطور والذكاء الاصطناعي",
+      "kind": "screen",
+      "parent": ""
+    },
+    {
+      "i": 70,
+      "key": "AI_Train",
+      "tab": 5,
+      "tab_name": "٥) الإدارة والرقابة",
+      "label": "تدريب الذكاء الاصطناعي",
+      "kind": "action",
+      "parent": ""
+    },
+    {
+      "i": 71,
+      "key": "AI_FixRules",
+      "tab": 5,
+      "tab_name": "٥) الإدارة والرقابة",
+      "label": "إصلاح قواعد الذكاء الاصطناعي",
+      "kind": "action",
+      "parent": ""
+    },
+    {
+      "i": 72,
+      "key": "AI_Reset",
+      "tab": 5,
+      "tab_name": "٥) الإدارة والرقابة",
+      "label": "تصفير الذكاء الاصطناعي",
+      "kind": "action",
+      "parent": ""
+    },
+    {
+      "i": 73,
+      "key": "Run_SQL",
+      "tab": 5,
+      "tab_name": "٥) الإدارة والرقابة",
+      "label": "تنفيذ أوامر SQL",
+      "kind": "action",
+      "parent": ""
+    },
+    {
+      "i": 74,
+      "key": "Employees_Add",
+      "tab": 5,
+      "tab_name": "٥) الإدارة والرقابة",
+      "label": "إضافة موظف",
+      "kind": "action",
+      "parent": ""
+    },
+    {
+      "i": 75,
+      "key": "Employees_Update",
+      "tab": 5,
+      "tab_name": "٥) الإدارة والرقابة",
+      "label": "تعديل موظف",
+      "kind": "action",
+      "parent": ""
+    },
+    {
+      "i": 76,
+      "key": "Employees_Delete",
+      "tab": 5,
+      "tab_name": "٥) الإدارة والرقابة",
+      "label": "حذف موظف",
+      "kind": "action",
+      "parent": ""
+    },
+    {
+      "i": 77,
+      "key": "Expenses_PaySalary",
+      "tab": 1,
+      "tab_name": "١) العمل اليومي",
+      "label": "صرف رواتب الموظفين",
+      "kind": "action",
+      "parent": "Expenses"
+    },
+    {
+      "i": 78,
+      "key": "Purchases_Add",
+      "tab": 1,
+      "tab_name": "١) العمل اليومي",
+      "label": "فاتورة مشتريات",
+      "kind": "action",
+      "parent": ""
+    },
+    {
+      "i": 79,
+      "key": "Purchases_Delete",
+      "tab": 1,
+      "tab_name": "١) العمل اليومي",
+      "label": "حذف فاتورة مشتريات",
+      "kind": "action",
+      "parent": ""
+    },
+    {
+      "i": 80,
+      "key": "Treasury_PaymentVoucher",
+      "tab": 1,
+      "tab_name": "١) العمل اليومي",
+      "label": "سند صرف من الخزينة",
+      "kind": "action",
+      "parent": ""
+    },
+    {
+      "i": 81,
+      "key": "Shift_OpenClose",
+      "tab": 1,
+      "tab_name": "١) العمل اليومي",
+      "label": "فتح وتقفيل وردية",
+      "kind": "action",
+      "parent": ""
+    },
+    {
+      "i": 82,
+      "key": "Banking_AccountsManage",
+      "tab": 2,
+      "tab_name": "٢) البيانات الأساسية",
+      "label": "إدارة الحسابات البنكية",
+      "kind": "action",
+      "parent": ""
+    },
+    {
+      "i": 83,
+      "key": "CustomScreens_Create",
+      "tab": 5,
+      "tab_name": "٥) الإدارة والرقابة",
+      "label": "إنشاء شاشة مخصصة",
+      "kind": "action",
+      "parent": ""
+    },
+    {
+      "i": 84,
+      "key": "CustomScreens_Data",
+      "tab": 5,
+      "tab_name": "٥) الإدارة والرقابة",
+      "label": "إدخال بيانات شاشة مخصصة",
+      "kind": "action",
+      "parent": ""
+    },
+    {
+      "i": 85,
+      "key": "CustomScreens_Delete",
+      "tab": 5,
+      "tab_name": "٥) الإدارة والرقابة",
+      "label": "حذف شاشة مخصصة",
+      "kind": "action",
+      "parent": ""
+    },
+    {
+      "i": 86,
+      "key": "Vehicles_Advance",
+      "tab": 3,
+      "tab_name": "٣) سيارات الأمانة",
+      "label": "صرف سلفة على سيارة",
+      "kind": "action",
+      "parent": ""
+    },
+    {
+      "i": 87,
+      "key": "Vehicles_Transfer",
+      "tab": 3,
+      "tab_name": "٣) سيارات الأمانة",
+      "label": "تحويل سيارة لعميل",
+      "kind": "action",
+      "parent": ""
+    },
+    {
+      "i": 88,
+      "key": "Vehicles_Archive",
+      "tab": 3,
+      "tab_name": "٣) سيارات الأمانة",
+      "label": "أرشفة سيارة",
+      "kind": "action",
+      "parent": ""
+    },
+    {
+      "i": 89,
+      "key": "Archive_Restore",
+      "tab": 5,
+      "tab_name": "٥) الإدارة والرقابة",
+      "label": "استرجاع من أرشيف العمليات",
+      "kind": "action",
+      "parent": "Archive"
+    },
+    {
+      "i": 90,
+      "key": "Archive_RestoreEntry",
+      "tab": 5,
+      "tab_name": "٥) الإدارة والرقابة",
+      "label": "استرجاع قيد من الأرشيف",
+      "kind": "action",
+      "parent": "Archive"
+    },
+    {
+      "i": 91,
+      "key": "Day_Reopen",
+      "tab": 5,
+      "tab_name": "٥) الإدارة والرقابة",
+      "label": "إلغاء تجميد يومية",
+      "kind": "action",
+      "parent": ""
+    },
+    {
+      "i": 92,
+      "key": "Backup_Create",
+      "tab": 5,
+      "tab_name": "٥) الإدارة والرقابة",
+      "label": "إنشاء نسخة احتياطية محلية",
+      "kind": "action",
+      "parent": ""
+    },
+    {
+      "i": 93,
+      "key": "Backup_Restore",
+      "tab": 5,
+      "tab_name": "٥) الإدارة والرقابة",
+      "label": "استرجاع نسخة احتياطية محلية",
+      "kind": "action",
+      "parent": ""
+    },
+    {
+      "i": 94,
+      "key": "Import_Excel",
+      "tab": 5,
+      "tab_name": "٥) الإدارة والرقابة",
+      "label": "استيراد بيانات من Excel",
+      "kind": "action",
+      "parent": ""
+    },
+    {
+      "i": 95,
+      "key": "Settings_Identity",
+      "tab": 6,
+      "tab_name": "٦) الإعدادات",
+      "label": "إعدادات الهوية التجارية",
+      "kind": "action",
+      "parent": "Settings"
+    },
+    {
+      "i": 96,
+      "key": "Settings_Printers",
+      "tab": 6,
+      "tab_name": "٦) الإعدادات",
+      "label": "إعدادات الطابعات",
+      "kind": "action",
+      "parent": "Settings"
+    },
+    {
+      "i": 97,
+      "key": "Settings_InvoiceDesigner",
+      "tab": 6,
+      "tab_name": "٦) الإعدادات",
+      "label": "مصمم الفواتير والقوالب",
+      "kind": "action",
+      "parent": "Settings"
+    },
+    {
+      "i": 98,
+      "key": "Settings_CloudSync",
+      "tab": 6,
+      "tab_name": "٦) الإعدادات",
+      "label": "المزامنة السحابية",
+      "kind": "action",
+      "parent": "Settings"
+    },
+    {
+      "i": 99,
+      "key": "Settings_Scales",
+      "tab": 6,
+      "tab_name": "٦) الإعدادات",
+      "label": "إعداد الموازين",
+      "kind": "action",
+      "parent": "Settings"
+    },
+    {
+      "i": 100,
+      "key": "Settings_Users",
+      "tab": 6,
+      "tab_name": "٦) الإعدادات",
+      "label": "إدارة المستخدمين والصلاحيات",
+      "kind": "action",
+      "parent": "Settings"
+    },
+    {
+      "i": 101,
+      "key": "Devices_Approve",
+      "tab": 5,
+      "tab_name": "٥) الإدارة والرقابة",
+      "label": "اعتماد أجهزة الموبايل",
+      "kind": "action",
+      "parent": ""
+    },
+    {
+      "i": 102,
+      "key": "Print_Docs",
+      "tab": 4,
+      "tab_name": "٤) التقارير",
+      "label": "طباعة المستندات",
+      "kind": "action",
+      "parent": ""
+    },
+    {
+      "i": 103,
+      "key": "Export_Excel",
+      "tab": 4,
+      "tab_name": "٤) التقارير",
+      "label": "تصدير Excel",
+      "kind": "action",
+      "parent": ""
+    },
+    {
+      "i": 104,
+      "key": "Reports_DaySummary",
+      "tab": 4,
+      "tab_name": "٤) التقارير",
+      "label": "ملخص اليوم (يومية المبيعات)",
+      "kind": "action",
+      "parent": ""
+    },
+    {
+      "i": 105,
+      "key": "View_Dashboard_Profits",
+      "tab": 4,
+      "tab_name": "٤) التقارير",
+      "label": "أرباح لوحة المعلومات (شاشة البداية)",
+      "kind": "action",
+      "parent": ""
+    },
+    {
+      "i": 106,
+      "key": "DeletedRecords",
+      "tab": 5,
+      "tab_name": "٥) الإدارة والرقابة",
+      "label": "سجل المحذوفات واسترجاع البيانات الأساسية",
+      "kind": "action",
+      "parent": "DeletedRecords"
+    },
+    {
+      "i": 107,
+      "key": "Feature_Web",
+      "tab": 6,
+      "tab_name": "٦) الإعدادات",
+      "label": "بوابة الويب (فتح البرنامج من المتصفح)",
+      "kind": "feature",
+      "parent": ""
+    },
+    {
+      "i": 108,
+      "key": "Feature_Mobile",
+      "tab": 6,
+      "tab_name": "٦) الإعدادات",
+      "label": "تطبيق الموبايل",
+      "kind": "feature",
+      "parent": ""
+    },
+    {
+      "i": 109,
+      "key": "Feature_CloudArchive",
+      "tab": 6,
+      "tab_name": "٦) الإعدادات",
+      "label": "الأرشيف السحابي (صور وملفات المستندات)",
+      "kind": "feature",
+      "parent": ""
+    },
+    {
+      "i": 110,
+      "key": "Feature_Thermal80",
+      "tab": 4,
+      "tab_name": "٤) التقارير",
+      "label": "طباعة حرارية ٨٠ مم",
+      "kind": "feature",
+      "parent": ""
+    },
+    {
+      "i": 111,
+      "key": "Feature_PrintA4",
+      "tab": 4,
+      "tab_name": "٤) التقارير",
+      "label": "طباعة مقاس A4",
+      "kind": "feature",
+      "parent": ""
+    },
+    {
+      "i": 112,
+      "key": "Feature_PrintA5",
+      "tab": 4,
+      "tab_name": "٤) التقارير",
+      "label": "طباعة مقاس A5",
+      "kind": "feature",
+      "parent": ""
+    },
+    {
+      "i": 113,
+      "key": "Feature_PrintArchive",
+      "tab": 4,
+      "tab_name": "٤) التقارير",
+      "label": "أرشيف الطباعة PDF",
+      "kind": "feature",
+      "parent": ""
+    },
+    {
+      "i": 114,
+      "key": "Feature_WhatsApp",
+      "tab": 6,
+      "tab_name": "٦) الإعدادات",
+      "label": "إرسال المستندات على واتساب",
+      "kind": "feature",
+      "parent": ""
+    },
+    {
+      "i": 115,
+      "key": "Feature_EInvoice",
+      "tab": 6,
+      "tab_name": "٦) الإعدادات",
+      "label": "الفاتورة الإلكترونية (ETA)",
+      "kind": "feature",
+      "parent": ""
+    },
+    {
+      "i": 116,
+      "key": "Settings_Vat",
+      "tab": 6,
+      "tab_name": "٦) الإعدادات",
+      "label": "إعدادات الضريبة والقيمة المضافة",
+      "kind": "action",
+      "parent": "Settings"
+    },
+    {
+      "i": 117,
+      "key": "Notifications",
+      "tab": 5,
+      "tab_name": "٥) الإدارة والرقابة",
+      "label": "تبويب التنبيهات",
+      "kind": "screen",
+      "parent": ""
+    },
+    {
+      "i": 118,
+      "key": "PostingRules",
+      "tab": 5,
+      "tab_name": "٥) الإدارة والرقابة",
+      "label": "قواعد الترحيل",
+      "kind": "action",
+      "parent": "PostingRules"
+    },
+    {
+      "i": 119,
+      "key": "Settlement_Adjust",
+      "tab": 4,
+      "tab_name": "٤) التقارير",
+      "label": "حفظ وتوجيه قيد التسوية",
+      "kind": "action",
+      "parent": ""
+    },
+    {
+      "i": 120,
+      "key": "Notifications_Delete",
+      "tab": 5,
+      "tab_name": "٥) الإدارة والرقابة",
+      "label": "حذف إشعار",
+      "kind": "action",
+      "parent": "Notifications"
+    },
+    {
+      "i": 121,
+      "key": "Users_JobTitles",
+      "tab": 5,
+      "tab_name": "٥) الإدارة والرقابة",
+      "label": "إضافة وظيفة/مسمى وظيفي",
+      "kind": "action",
+      "parent": ""
+    },
+    {
+      "i": 122,
+      "key": "VehicleSupply__BtnSaveVehicleClick",
+      "tab": 3,
+      "tab_name": "",
+      "label": "💾 حفظ وتثبيت السيارة بالأرضية",
+      "kind": "action",
+      "parent": "VehicleSupply"
+    },
+    {
+      "i": 123,
+      "key": "VehicleSupply__BtnDeleteVehicleClick",
+      "tab": 3,
+      "tab_name": "",
+      "label": "🗑️ حذف السيارة",
+      "kind": "action",
+      "parent": "VehicleSupply"
+    },
+    {
+      "i": 124,
+      "key": "AdvancedProfits__BtnExecuteMonthCloseClick",
+      "tab": 4,
+      "tab_name": "",
+      "label": "🔒 اعتماد وإقفال الشهر وتجميد أيامه",
+      "kind": "action",
+      "parent": "AdvancedProfits"
+    },
+    {
+      "i": 125,
+      "key": "AdvancedProfits__BtnExecuteYearCloseClick",
+      "tab": 4,
+      "tab_name": "",
+      "label": "🔒 تنفيذ الإقفال السنوي وترحيل الأرباح",
+      "kind": "action",
+      "parent": "AdvancedProfits"
+    },
+    {
+      "i": 126,
+      "key": "AdvancedProfits__BtnReopenPeriodClick",
+      "tab": 4,
+      "tab_name": "",
+      "label": "🔓 إلغاء وفك الإقفال المحدد",
+      "kind": "action",
+      "parent": "AdvancedProfits"
+    },
+    {
+      "i": 127,
+      "key": "SettlementsAndAging__BtnExecuteContraClick",
+      "tab": 4,
+      "tab_name": "",
+      "label": "🚀 تنفيذ وتأكيد قيد المقاصة",
+      "kind": "action",
+      "parent": "SettlementsAndAging"
+    },
+    {
+      "i": 128,
+      "key": "SettlementsAndAging__BtnSaveAdjustmentClick",
+      "tab": 4,
+      "tab_name": "",
+      "label": "💾 حفظ وتوجيه قيد التسوية",
+      "kind": "action",
+      "parent": "SettlementsAndAging"
+    },
+    {
+      "i": 129,
+      "key": "Archive__BtnRestoreSelectedInvoiceClick",
+      "tab": 5,
+      "tab_name": "",
+      "label": "↩️ استرجاع الفاتورة المحددة وتفعيلها بالعمليات النشطة",
+      "kind": "action",
+      "parent": "Archive"
+    },
+    {
+      "i": 130,
+      "key": "Archive__BtnRestoreSelectedLoadClick",
+      "tab": 5,
+      "tab_name": "",
+      "label": "↩️ استرجاع السيارة المحددة لساحة الأرضية",
+      "kind": "action",
+      "parent": "Archive"
+    },
+    {
+      "i": 131,
+      "key": "Archive__BtnRestoreSelectedCollectionClick",
+      "tab": 5,
+      "tab_name": "",
+      "label": "↩️ استرجاع سند القبض وتفعيله",
+      "kind": "action",
+      "parent": "Archive"
+    },
+    {
+      "i": 132,
+      "key": "Archive__BtnRestoreSelectedExpenseClick",
+      "tab": 5,
+      "tab_name": "",
+      "label": "↩️ استرجاع المصروف وتفعيله بالخزينة",
+      "kind": "action",
+      "parent": "Archive"
+    },
+    {
+      "i": 133,
+      "key": "Archive__BtnRestoreDeletedEntryClick",
+      "tab": 5,
+      "tab_name": "",
+      "label": "↩️ استرجاع وتفعيل القيد المحذوف بالكامل",
+      "kind": "action",
+      "parent": "Archive"
+    },
+    {
+      "i": 134,
+      "key": "BankingAndChecks__BtnSaveCheckClick",
+      "tab": 2,
+      "tab_name": "",
+      "label": "💾 حفظ وإثبات قيد أوراق القبض",
+      "kind": "action",
+      "parent": "BankingAndChecks"
+    },
+    {
+      "i": 135,
+      "key": "BankingAndChecks__BtnSaveBankAccountClick",
+      "tab": 2,
+      "tab_name": "",
+      "label": "💾 حفظ الحساب البنكي",
+      "kind": "action",
+      "parent": "BankingAndChecks"
+    },
+    {
+      "i": 136,
+      "key": "BankingAndChecks__BtnDepositCashToBankClick",
+      "tab": 2,
+      "tab_name": "",
+      "label": "📥 إيداع نقدي بالبنك من الدرج",
+      "kind": "action",
+      "parent": "BankingAndChecks"
+    },
+    {
+      "i": 137,
+      "key": "BankingAndChecks__BtnWithdrawBankToCashClick",
+      "tab": 2,
+      "tab_name": "",
+      "label": "📤 سحب لتغذية الدرج",
+      "kind": "action",
+      "parent": "BankingAndChecks"
+    },
+    {
+      "i": 138,
+      "key": "BankingAndChecks__BtnSaveCostCenterClick",
+      "tab": 2,
+      "tab_name": "",
+      "label": "💾 حفظ مركز التكلفة",
+      "kind": "action",
+      "parent": "BankingAndChecks"
+    },
+    {
+      "i": 139,
+      "key": "Loads__BtnAddWastageClick",
+      "tab": 3,
+      "tab_name": "",
+      "label": "➕ تسجيل التالف بالحمولة",
+      "kind": "action",
+      "parent": "Loads"
+    },
+    {
+      "i": 140,
+      "key": "Loads__BtnDeleteWastageClick",
+      "tab": 3,
+      "tab_name": "",
+      "label": "🗑️ حذف",
+      "kind": "action",
+      "parent": "Loads"
+    },
+    {
+      "i": 141,
+      "key": "Loads__BtnResolveCommissionClick",
+      "tab": 3,
+      "tab_name": "",
+      "label": "⚠ إدخال نسبة عمولة للفواتير القديمة",
+      "kind": "action",
+      "parent": "Loads"
+    },
+    {
+      "i": 142,
+      "key": "Loads__BtnPayAdvanceClick",
+      "tab": 3,
+      "tab_name": "",
+      "label": "💵 صرف سلفة / دفعة تحت حساب السيارة",
+      "kind": "action",
+      "parent": "Loads"
+    },
+    {
+      "i": 143,
+      "key": "Loads__BtnArchiveLoadOnlyClick",
+      "tab": 3,
+      "tab_name": "",
+      "label": "📦 أرشفة وحفظ فقط",
+      "kind": "action",
+      "parent": "Loads"
+    },
+    {
+      "i": 144,
+      "key": "Loads__BtnPayDueClick",
+      "tab": 3,
+      "tab_name": "",
+      "label": "💵 صرف سداد للمورد وتصفية",
+      "kind": "action",
+      "parent": "Loads"
+    },
+    {
+      "i": 145,
+      "key": "Crates__BtnSaveCrateClick",
+      "tab": 1,
+      "tab_name": "",
+      "label": "💾 تسجيل حركة البرانيك",
+      "kind": "action",
+      "parent": "Crates"
+    },
+    {
+      "i": 146,
+      "key": "Crates__BtnDeleteCrateClick",
+      "tab": 1,
+      "tab_name": "",
+      "label": "🗑️ حذف الحركة المحددة",
+      "kind": "action",
+      "parent": "Crates"
+    },
+    {
+      "i": 147,
+      "key": "DeletedRecords__BtnRestoreClick",
+      "tab": 5,
+      "tab_name": "",
+      "label": "↩️ استرجاع الصف المحدد",
+      "kind": "action",
+      "parent": "DeletedRecords"
+    },
+    {
+      "i": 148,
+      "key": "Expenses__BtnSaveExpenseClick",
+      "tab": 1,
+      "tab_name": "",
+      "label": "💾 تسجيل وصرف المصروف",
+      "kind": "action",
+      "parent": "Expenses"
+    },
+    {
+      "i": 149,
+      "key": "Expenses__BtnSaveEmployeeClick",
+      "tab": 1,
+      "tab_name": "",
+      "label": "➕ حفظ الموظف",
+      "kind": "action",
+      "parent": "Expenses"
+    },
+    {
+      "i": 150,
+      "key": "Expenses__BtnDeleteExpenseClick",
+      "tab": 1,
+      "tab_name": "",
+      "label": "🗑️ حذف المصروف المحدد",
+      "kind": "action",
+      "parent": "Expenses"
+    },
+    {
+      "i": 151,
+      "key": "Expenses__BtnPaySalaryClick",
+      "tab": 1,
+      "tab_name": "",
+      "label": "💵 صرف",
+      "kind": "action",
+      "parent": "Expenses"
+    },
+    {
+      "i": 152,
+      "key": "Expenses__BtnDeleteEmployeeClick",
+      "tab": 1,
+      "tab_name": "",
+      "label": "🗑️ حذف",
+      "kind": "action",
+      "parent": "Expenses"
+    },
+    {
+      "i": 153,
+      "key": "MasterData__BtnSaveCustomerClick",
+      "tab": 2,
+      "tab_name": "",
+      "label": "💾 حفظ العميل",
+      "kind": "action",
+      "parent": "MasterData"
+    },
+    {
+      "i": 154,
+      "key": "MasterData__BtnToggleCustomerActiveClick",
+      "tab": 2,
+      "tab_name": "",
+      "label": "🔄 تفعيل/تعطيل المحددين",
+      "kind": "action",
+      "parent": "MasterData"
+    },
+    {
+      "i": 155,
+      "key": "MasterData__BtnDeleteSelectedCustomersClick",
+      "tab": 2,
+      "tab_name": "",
+      "label": "🗑️ حذف المحددين",
+      "kind": "action",
+      "parent": "MasterData"
+    },
+    {
+      "i": 156,
+      "key": "MasterData__BtnSaveSupplierClick",
+      "tab": 2,
+      "tab_name": "",
+      "label": "💾 حفظ المورد",
+      "kind": "action",
+      "parent": "MasterData"
+    },
+    {
+      "i": 157,
+      "key": "MasterData__BtnToggleSupplierActiveClick",
+      "tab": 2,
+      "tab_name": "",
+      "label": "🔄 تفعيل/تعطيل المحددين",
+      "kind": "action",
+      "parent": "MasterData"
+    },
+    {
+      "i": 158,
+      "key": "MasterData__BtnDeleteSelectedSuppliersClick",
+      "tab": 2,
+      "tab_name": "",
+      "label": "🗑️ حذف المحددين",
+      "kind": "action",
+      "parent": "MasterData"
+    },
+    {
+      "i": 159,
+      "key": "MasterData__BtnSaveItemClick",
+      "tab": 2,
+      "tab_name": "",
+      "label": "💾 حفظ الصنف",
+      "kind": "action",
+      "parent": "MasterData"
+    },
+    {
+      "i": 160,
+      "key": "MasterData__BtnDeleteSelectedItemsClick",
+      "tab": 2,
+      "tab_name": "",
+      "label": "🗑️ حذف المحددين",
+      "kind": "action",
+      "parent": "MasterData"
+    },
+    {
+      "i": 161,
+      "key": "MasterData__BtnAddGradeClick",
+      "tab": 2,
+      "tab_name": "",
+      "label": "➕ إضافة فرز",
+      "kind": "action",
+      "parent": "MasterData"
+    },
+    {
+      "i": 162,
+      "key": "MasterData__BtnDeleteGradeClick",
+      "tab": 2,
+      "tab_name": "",
+      "label": "🗑️ حذف الفرز المحدد",
+      "kind": "action",
+      "parent": "MasterData"
+    },
+    {
+      "i": 163,
+      "key": "MasterData__BtnSaveCrateTypeClick",
+      "tab": 2,
+      "tab_name": "",
+      "label": "➕ حفظ الصندوق",
+      "kind": "action",
+      "parent": "MasterData"
+    },
+    {
+      "i": 164,
+      "key": "MasterData__BtnDeleteCrateTypeClick",
+      "tab": 2,
+      "tab_name": "",
+      "label": "🗑️ حذف النوع المحدد",
+      "kind": "action",
+      "parent": "MasterData"
+    },
+    {
+      "i": 165,
+      "key": "Notifications__BtnDeleteSelectedClick",
+      "tab": 5,
+      "tab_name": "",
+      "label": "حذف الإشعار المحدد",
+      "kind": "action",
+      "parent": "Notifications"
+    },
+    {
+      "i": 166,
+      "key": "Overdue__BtnDeleteOverdueClick",
+      "tab": 2,
+      "tab_name": "",
+      "label": "🗑️",
+      "kind": "action",
+      "parent": "Overdue"
+    },
+    {
+      "i": 167,
+      "key": "POS__BtnBrowseRestoreClick",
+      "tab": 1,
+      "tab_name": "",
+      "label": "↩️ استرجاع الفاتورة الملغاة",
+      "kind": "action",
+      "parent": "POS"
+    },
+    {
+      "i": 168,
+      "key": "Settings__BtnSaveAgencyInfoClick",
+      "tab": 6,
+      "tab_name": "",
+      "label": "💾 حفظ وتحديث الهوية التجارية",
+      "kind": "action",
+      "parent": "Settings"
+    },
+    {
+      "i": 169,
+      "key": "ShiftHistory__BtnReopenShiftClick",
+      "tab": 5,
+      "tab_name": "",
+      "label": "🔓 إعادة فتح الوردية للتعديل عليها",
+      "kind": "action",
+      "parent": "ShiftHistory"
+    },
+    {
+      "i": 170,
+      "key": "Collections__BtnDeleteSelectedSaleClick",
+      "tab": 1,
+      "tab_name": "",
+      "label": "🗑️ حذف الفاتورة",
+      "kind": "action",
+      "parent": "Collections"
+    },
+    {
+      "i": 171,
+      "key": "Collections__BtnSaveCollectionClick",
+      "tab": 1,
+      "tab_name": "",
+      "label": "💾 حفظ السند فقط",
+      "kind": "action",
+      "parent": "Collections"
+    },
+    {
+      "i": 172,
+      "key": "Collections__BtnDeleteColClick",
+      "tab": 1,
+      "tab_name": "",
+      "label": "🗑️ حذف السند",
+      "kind": "action",
+      "parent": "Collections"
+    },
+    {
+      "i": 173,
+      "key": "Collections__BtnSetUnitCostPriceClick",
+      "tab": 1,
+      "tab_name": "",
+      "label": "⚡ تسعير التكلفة الفوري",
+      "kind": "action",
+      "parent": "Collections"
+    },
+    {
+      "i": 174,
+      "key": "Settings_Users__BtnAddJobTitleClick",
+      "tab": 6,
+      "tab_name": "",
+      "label": "➕ وظيفة جديدة",
+      "kind": "action",
+      "parent": "Settings_Users"
+    },
+    {
+      "i": 175,
+      "key": "Settings_Users__BtnCreateUserClick",
+      "tab": 6,
+      "tab_name": "",
+      "label": "💾 حفظ المستخدم",
+      "kind": "action",
+      "parent": "Settings_Users"
+    },
+    {
+      "i": 176,
+      "key": "Settings_Users__BtnDeleteUserClick",
+      "tab": 6,
+      "tab_name": "",
+      "label": "🗑️ حذف المستخدم نهائياً",
+      "kind": "action",
+      "parent": "Settings_Users"
+    },
+    {
+      "i": 177,
+      "key": "VehicleSupply__BtnDeleteVehicleCardClick",
+      "tab": 3,
+      "tab_name": "",
+      "label": "🗑️ حذف السيارة",
+      "kind": "action",
+      "parent": "VehicleSupply"
+    },
+    {
+      "i": 178,
+      "key": "Weighbridge__BtnSaveAndPrintClick",
+      "tab": 3,
+      "tab_name": "",
+      "label": "💾 حفظ وطباعة الكارتة",
+      "kind": "action",
+      "parent": "Weighbridge"
+    },
+    {
+      "i": 179,
+      "key": "Weighbridge__BtnDeleteTicketClick",
+      "tab": 3,
+      "tab_name": "",
+      "label": "🗑️ حذف الكارتة المحددة",
+      "kind": "action",
+      "parent": "Weighbridge"
+    },
+    {
+      "i": 180,
+      "key": "Features_Group",
+      "tab": 6,
+      "tab_name": "٦) الإعدادات",
+      "label": "المميزات",
+      "kind": "feature",
+      "parent": ""
+    },
+    {
+      "i": 181,
+      "key": "Feature_LanUnencrypted",
+      "tab": 6,
+      "tab_name": "٦) الإعدادات",
+      "label": "السماح باتصال الشبكة المحلية غير المشفّر",
+      "kind": "feature",
+      "parent": "Features_Group"
+    },
+    {
+      "i": 182,
+      "key": "Feature_RejectUploadNoSession",
+      "tab": 6,
+      "tab_name": "٦) الإعدادات",
+      "label": "رفض الرفع من غير جلسة مستخدم",
+      "kind": "feature",
+      "parent": "Features_Group"
+    },
+    {
+      "i": 183,
+      "key": "Feature_AutoBackupDaily",
+      "tab": 6,
+      "tab_name": "٦) الإعدادات",
+      "label": "نسخة احتياطية يومية تلقائية",
+      "kind": "feature",
+      "parent": "Features_Group"
+    },
+    {
+      "i": 184,
+      "key": "Feature_EtaDailyBatch",
+      "tab": 6,
+      "tab_name": "٦) الإعدادات",
+      "label": "تشغيل دفعة الفاتورة الإلكترونية اليومية (وعند تقفيل الوردية)",
+      "kind": "feature",
+      "parent": "Features_Group"
+    },
+    {
+      "i": 185,
+      "key": "Feature_RollOpeningBalances",
+      "tab": 6,
+      "tab_name": "٦) الإعدادات",
+      "label": "ترحيل الأرصدة الافتتاحية للسنة الجديدة",
+      "kind": "feature",
+      "parent": "Features_Group"
+    },
+    {
+      "i": 186,
+      "key": "Feature_AutoOpeningEntry",
+      "tab": 6,
+      "tab_name": "٦) الإعدادات",
+      "label": "قيد افتتاحي متوازن تلقائي",
+      "kind": "feature",
+      "parent": "Features_Group"
+    },
+    {
+      "i": 187,
+      "key": "Feature_PayCreditInvoice",
+      "tab": 6,
+      "tab_name": "٦) الإعدادات",
+      "label": "سداد فاتورة آجلة محددة",
+      "kind": "feature",
+      "parent": "Features_Group"
+    },
+    {
+      "i": 188,
+      "key": "Feature_CrateDepositCash",
+      "tab": 6,
+      "tab_name": "٦) الإعدادات",
+      "label": "تسوية تأمين الأقفاص نقدًا",
+      "kind": "feature",
+      "parent": "Features_Group"
+    },
+    {
+      "i": 189,
+      "key": "Feature_ShowSettledArchive",
+      "tab": 6,
+      "tab_name": "٦) الإعدادات",
+      "label": "عرض الأرشيف المصفّى",
+      "kind": "feature",
+      "parent": "Features_Group"
+    },
+    {
+      "i": 190,
+      "key": "Feature_InstantDrawerEffect",
+      "tab": 6,
+      "tab_name": "٦) الإعدادات",
+      "label": "تأثير فوري على الدرج/النقدية في الشاشة المخصصة",
+      "kind": "feature",
+      "parent": "Features_Group"
+    }
+  ]
 }
