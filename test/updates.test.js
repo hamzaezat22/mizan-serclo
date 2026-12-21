@@ -52,6 +52,23 @@ async function main() {
     let on = await toggle(true);
     ok('تفعيل مفتاح التحديثات', on.status === 200 && on.json && on.json.updates_enabled === true, on.json);
 
+    // عميل Upstash الحقيقي بيفكّ القيمة تلقائيًا، فالنص '1' بيرجع رقم 1. الـstub بيرجّع النص زي ما هو،
+    // فالاختبار ده بيكتب القيمة زي ما العميل الحقيقي بيقراها (رقم) ويتأكد إن المفتاح بيتقري صح —
+    // ده الباج اللي كان بيخلّي المفتاح يرجع مقفول بعد ما يتفتح على السيرفر.
+    const { Redis: RawRedis } = require('@upstash/redis');
+    const rawStore = new RawRedis({});
+    await rawStore.set('config:update:enabled', 1);
+    let st = await req('GET', '/api/admin/update?platform=desktop', null, admin);
+    ok('المفتاح بيتقري مفعّل لو المخزن رجّع رقم 1 (سلوك Upstash الحقيقي)', st.json && st.json.updates_enabled === true, st.json && st.json.updates_enabled);
+    await rawStore.set('config:update:enabled', '1');
+    st = await req('GET', '/api/admin/update?platform=desktop', null, admin);
+    ok('وبيتقري مفعّل برضه لو رجّع نص 1', st.json && st.json.updates_enabled === true, st.json && st.json.updates_enabled);
+    const offRes = await toggle(false);
+    st = await req('GET', '/api/admin/update?platform=desktop', null, admin);
+    ok('الإطفاء بيردّ بالقيمة اللي اتخزنت فعلًا والقراءة بعدها مقفولة', offRes.json && offRes.json.updates_enabled === false && st.json && st.json.updates_enabled === false, { off: offRes.json, read: st.json });
+    on = await toggle(true);
+    ok('والتفعيل تاني بيثبت (قراءة بعد كتابة)', on.json && on.json.updates_enabled === true, on.json);
+
     // ---------- الحماية ----------
     ok('النشر بلا رمز إدارة مرفوض', (await req('POST', '/api/admin/update', { platform: 'desktop', version: '1.0.0' })).status === 401);
 
