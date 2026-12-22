@@ -101,6 +101,68 @@ const closed = wd.customerBalances({
 });
 ok('إقفال سنة 2025: الرصيد بيبدأ من بعد 2025-12-31', near(closed.byName.get('تاجر أ').balance, 896), closed.byName.get('تاجر أ'));
 
+/* ===== أقسام الأرشيف والتسويات (بناء 1.0.0.50) =====
+ * نفس معادلة v_customer_balances_live بعد ما الكمبيوتر بقى يرفع archived_sales /
+ * archived_collections / settlements. الأرقام محسوبة بالورقة قبل ما تتكتب هنا.
+ */
+const ARCH_SALES = [
+    // فاتورة مؤرشفة: 200 + ضريبة 28، مدفوعة بالكامل 228 → صافي أثرها صفر، لكن بتتحسب بالصيغة
+    { Id: 501, InvoiceNo: 'A1', Customer: 'تاجر أ', Date: '2026-05-01', Value: 200, TaxAmount: 28, PaidAmount: 228, RemainingAmount: 0, IsReturn: false, IsCanceled: false },
+    // صف مؤرشف ملغى: 999 كانت هتزوّد الرصيد لو ما استبعدناهوش
+    { Id: 502, InvoiceNo: 'A2', Customer: 'تاجر أ', Date: '2026-05-02', Value: 999, TaxAmount: 0, PaidAmount: 0, RemainingAmount: 999, IsCanceled: true },
+];
+const ARCH_COLS = [
+    // سند قبض مؤرشف 500 (دائن خالص): كان بيخلي العميل مديون بأكتر من الحقيقة
+    { Id: 88, ReceiptNo: '512', Customer: 'تاجر أ', Date: '2026-05-03', Amount: 500, IsCanceled: false },
+    // سند مؤرشف ملغى: ما بيتخصمش
+    { Id: 89, ReceiptNo: '513', Customer: 'تاجر أ', Date: '2026-05-04', Amount: 700, IsCanceled: true },
+];
+const SETTLE = [
+    // مقاصة على تاجر أ: بتقلل مديونيته 100
+    { Id: 12, SettlementNo: 'ST-1', Date: '2026-06-01', CustomerName: 'تاجر أ', SupplierName: 'مورد الخضار', SettlementType: 'contra', Amount: 100 },
+    // إشعار مدين على تاجر ب: بيزوّد 50
+    { Id: 13, SettlementNo: 'ST-2', Date: '2026-06-02', CustomerName: 'تاجر ب', SupplierName: 'مورد الخضار', SettlementType: 'debit_note', Amount: 50 },
+];
+
+const arch = wd.customerBalances({
+    customers: CUSTOMERS,
+    sales: SALES,
+    collections: COLS,
+    closedYears: [],
+    logicalDate: '2026-12-22',
+    archivedSales: ARCH_SALES,
+    archivedCollections: ARCH_COLS,
+    settlements: SETTLE,
+});
+// تاجر أ: 896 + (200+28 − 228) − 500 (سند مؤرشف) − 100 (مقاصة) = 296
+ok('سند قبض مؤرشف بيقلل الرصيد والصف الملغى ما بيتحسبش', near(arch.byName.get('تاجر أ').balance, 296), arch.byName.get('تاجر أ'));
+ok('الفاتورة المؤرشفة: الصافي (قيمة+ضريبة − مدفوع) = صفر', near(arch.byName.get('تاجر أ').archivedSales - arch.byName.get('تاجر أ').archivedPaid, 0), arch.byName.get('تاجر أ'));
+ok('السند المؤرشف غير الملغى = 500 والسند الملغى مش محسوب', near(arch.byName.get('تاجر أ').archivedCollections, 500), arch.byName.get('تاجر أ').archivedCollections);
+ok('المقاصة بتخصم 100 من رصيد العميل', near(arch.byName.get('تاجر أ').settlements, -100), arch.byName.get('تاجر أ').settlements);
+// تاجر ب: −300 + 50 (إشعار مدين) = −250
+ok('الإشعار المدين بيزوّد مديونية العميل', near(arch.byName.get('تاجر ب').balance, -250), arch.byName.get('تاجر ب'));
+ok('من غير الأرشيف الرصيد القديم زي ما هو (توافق)', near(bal.byName.get('تاجر أ').balance, 896));
+
+// التسوية قبل تاريخ الإقفال بتتدور في الرصيد الافتتاحي: ما تتخصمش تاني
+const archCut = wd.customerBalances({
+    customers: CUSTOMERS,
+    sales: SALES,
+    collections: COLS,
+    closedYears: [],
+    logicalDate: '2026-12-22',
+    archivedSales: ARCH_SALES,
+    archivedCollections: ARCH_COLS,
+    settlements: SETTLE,
+    cutoffDate: '2026-07-01',
+});
+ok('تسوية أقدم من balance_cutoff_date مش بتتحسب', near(archCut.byName.get('تاجر أ').balance, 396), archCut.byName.get('تاجر أ'));
+ok('balance_cutoff_date من اللقطة بيغلب آخر سنة مقفولة', wd.balanceCutoff('2025-12-31', [2024], '2026-12-22') === '2025-12-31');
+ok('مفيش cutoff في اللقطة: آخر سنة مقفولة', wd.balanceCutoff(null, [2025], '2026-12-22') === '2025-12-31');
+
+// اتجاه مستحق المورد معكوس عمداً: credit_note − و contra/debit_note +
+ok('اتجاه المورد: إشعار دائن −100', near(wd.supplierSettlementNet([{ SupplierName: 'مورد الخضار', SettlementType: 'credit_note', Amount: 100 }], 'مورد الخضار'), -100));
+ok('اتجاه المورد: مقاصة +100 وإشعار مدين +50', near(wd.supplierSettlementNet(SETTLE, 'مورد الخضار'), 150));
+
 /* ===== الفواتير الآجلة: GetPendingInvoices + تجميع الشاشة ===== */
 const pend = wd.pendingInvoices(SALES);
 ok('فاتورة آجلة واحدة بالسطرين متجمعة في صف واحد', pend.length === 1, pend.map(p => p.invoiceNo));
@@ -158,6 +220,21 @@ ok('يوم فيه مرتجع: الإجمالي 300 والمرتجعات 100 وا
     ok('الأستاذ الكامل من Redis: أرباح اليوم 15', near(fig2.profitOn('2026-12-22'), 15));
     const cached = await wd.ledgerFigures(redis, 'K');
     ok('القراءة التانية من الكاش بترجع نفس الأرقام', near(cached.cash, 1000) && near(cached.profitOn('2026-12-22'), 15));
+
+    /* ===== بروتوكول المقاطع: Version / Chunk / Complete ===== */
+    const store2 = new Map();
+    const redis2 = {
+        get: async k => (store2.has(k) ? store2.get(k) : null),
+        set: async (k, v) => { store2.set(k, v); return 'OK'; },
+    };
+    const c1 = await wd.resolveSection(redis2, 'K2', 'archived_sales', [{ Id: 1 }, { Id: 2 }], { Version: 'v2', Chunk: 1, Complete: false, TotalRows: 3 });
+    ok('مقطع أول غير مكتمل: بيعرض اللي وصل وبيقول إنه ناقص', c1.rows.length === 2 && c1.complete === false, c1);
+    const c2 = await wd.resolveSection(redis2, 'K2', 'archived_sales', [{ Id: 1 }, { Id: 2 }, { Id: 3 }], { Version: 'v2', Chunk: 2, Complete: true, TotalRows: 3 });
+    ok('المقطع الأخير Complete: المخزون بيتبدّل بالمجموعة المجمّعة', c2.complete === true && c2.rows.length === 3, c2.rows.length);
+    const c3 = await wd.resolveSection(redis2, 'K2', 'archived_sales', [{ Id: 9 }], { Version: 'v3', Chunk: 1, Complete: false, TotalRows: 5 });
+    ok('نسخة جديدة ناقصة: بيستخدم آخر مجموعة كاملة بدل الناقصة', c3.rows.length === 3 && c3.usedLastComplete === true && !c3.rows.some(r => r.Id === 9), c3);
+    const c4 = await wd.resolveSection(redis2, 'K2', 'archived_sales', [{ Id: 7 }], null);
+    ok('قسم من غير _meta (اتبعث كامل): استبدال مباشر', c4.rows.length === 1 && c4.complete === true, c4);
 
     console.log('\n' + pass + ' passed, ' + fail + ' failed');
     process.exit(fail ? 1 : 0);

@@ -203,6 +203,47 @@ function req(method, path, body, headers = {}) {
         ok('قائمة التقارير فيها «' + t + '»', html.includes(t));
     });
 
+    /* ===== البيانات الأساسية: نفس أعمدة شاشة الكمبيوتر ===== */
+    ok('شاشة البيانات الأساسية موجودة', html.includes('id="tab-master"'));
+    ['👥 كروت العملاء', '🚛 كروت الموردين', '📦 دليل الأصناف والباركود', '🏷️ درجات الفرز والصناديق'].forEach(t => {
+        ok('تبويب البيانات الأساسية: ' + t, html.includes(t));
+    });
+    ['الكود', 'الاسم', 'الهاتف', 'سقف الائتمان', 'إجمالي المشتريات', 'المسدد', 'الرصيد المتبقي'].forEach(t => {
+        ok('عمود كروت العملاء: ' + t, html.includes('>' + t + '<'));
+    });
+    ['اسم المورد', 'العنوان', 'العمولة'].forEach(t => {
+        ok('عمود كروت الموردين: ' + t, html.includes('>' + t + '<'));
+    });
+    ['اسم الصنف', 'الوحدة', 'السعر الافتراضي', 'سعر التكلفة', 'الباركود'].forEach(t => {
+        ok('عمود دليل الأصناف: ' + t, html.includes('>' + t + '<'));
+    });
+    ok('عمود «الرصيد المتبقي» بياخد رصيد المعادلة مش الافتتاحي (تاجر أ = 896)', html.includes('896.00'));
+    ok('أزرار الشاشة مربوطة بمفاتيح الترخيص (data-lic)', html.includes('data-lic="MasterData__BtnSaveCustomerClick"') && html.includes('data-lic="MasterData_Delete"'));
+    ok('الحفظ بيمر على أوامر الكمبيوتر مش على السيرفر', html.includes('MASTER_CUSTOMER_SAVE') && html.includes('MASTER_ITEM_ADD'));
+
+    /* ===== الإقفال: اليومية والشهر والسنة ===== */
+    ['تجميد وإنهاء اليومية وبدء يومية جديدة', 'اعتماد وإقفال الشهر وتجميد أيامه', 'تنفيذ الإقفال السنوي وترحيل الأرباح', 'فك إقفال فترة'].forEach(t => {
+        ok('شاشة الإقفال فيها: ' + t, html.includes(t));
+    });
+    ['DAY_CLOSE', 'DAY_REOPEN', 'FISCAL_CLOSE_MONTH', 'FISCAL_CLOSE_YEAR', 'FISCAL_REOPEN'].forEach(t => {
+        ok('الإقفال مربوط بأمر الكمبيوتر: ' + t, html.includes(t));
+    });
+    ok('زر الإقفال السنوي عليه علم البوابة', html.includes('data-write="fiscal.closeYear"'));
+
+    /* ===== الصلاحيات والمستخدمين: نفس أعمدة UsersWindow ===== */
+    ok('قسم المستخدمين موجود', html.includes('المستخدمون والصلاحيات'));
+    ['اسم الدخول', 'الاسم بالكامل', 'المسمى الوظيفي', 'الصلاحيات الممنوحة'].forEach(t => {
+        ok('عمود المستخدمين: ' + t, html.includes(t));
+    });
+    // أمر user.list نفسه مربوط في lib/webops.js (سيرفر)، فالصفحة بتنده الاسم الوسيط USERS_LIST.
+    ok('قائمة المستخدمين بتتنادى بأمر الكمبيوتر USERS_LIST', html.includes("'USERS_LIST'"));
+
+    /* ===== بوابة الكتابة: كل زر كتابة بيحمل علمه ===== */
+    ok('أعلام بوابة الكتابة متحقنة في الصفحة', html.includes('WRITE_FLAGS') && html.includes('WRITE_LOCKED_MSG'));
+    ok('حفظ العميل عليه علم master.customer.save', html.includes('data-write="master.customer.save"'));
+    ok('استرجاع المحذوف مربوط بـ deleted.restore', html.includes('data-write="deleted.restore"'));
+    ok('حركة الدرج مربوطة بـ cash.inject', html.includes('data-write="cash.inject"'));
+
     /* ===== الحماية ===== */
     const noSession = await req('GET', '/app?key=' + encodeURIComponent(KEY));
     ok('من غير جلسة تظهر شاشة الدخول مش البيانات', noSession.body.includes('تسجيل دخول الموظفين') && !noSession.body.includes('896.00'));

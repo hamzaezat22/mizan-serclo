@@ -195,7 +195,17 @@ const ACTION_PERM = {
     // كان بيتنفّذ من الويب. المفاتيح هي نفس اللي الكمبيوتر بيطلبها عند الكتابة:
     // SHOP_VAT (Settings_Vat)، ADD_CUSTOMER (Master_Customers_Edit — DbManager.Customers.cs:385)،
     // ADD_SUPPLIER (Suppliers_Add).
-    SHOP_VAT: 'Settings_Vat', ADD_CUSTOMER: 'MasterData__BtnSaveCustomerClick', ADD_SUPPLIER: 'MasterData__BtnSaveSupplierClick'
+    SHOP_VAT: 'Settings_Vat', ADD_CUSTOMER: 'MasterData__BtnSaveCustomerClick', ADD_SUPPLIER: 'MasterData__BtnSaveSupplierClick',
+    // البيانات الأساسية: كل زر بمفتاحه على الكمبيوتر بالحرف (MasterDataWindow + Parity3_OpHandler.MasterData.cs).
+    // الإضافة والتعديل مفصولين لأن الكمبيوتر بيطلب مفتاح مختلف لكل واحد.
+    MASTER_CUSTOMER_SAVE: 'MasterData__BtnSaveCustomerClick',
+    MASTER_SUPPLIER_ADD: 'MasterData__BtnSaveSupplierClick', MASTER_SUPPLIER_UPDATE: 'MasterData__BtnSaveSupplierClick',
+    MASTER_ITEM_ADD: 'Items_Add', MASTER_ITEM_UPDATE: 'Items_Update',
+    MASTER_TOGGLE_CUST: 'Master_Customers_Edit', MASTER_TOGGLE_SUPP: 'Suppliers_Update',
+    MASTER_DELETE: 'MasterData_Delete', MASTER_IMPORT: 'Import_Excel',
+    VEHICLE_DELETE: 'Vehicles_Delete', CASH_INJECT: 'Treasury_CashInjection', MASTER_TEMPLATE: 'Import_Excel', MASTER_GRADE_LIST: 'MasterData', MASTER_CRATE_LIST: 'MasterData',
+    MASTER_GRADE_ADD: 'Grades_Add', MASTER_GRADE_DELETE: 'Grades_Delete',
+    MASTER_CRATE_SAVE: 'CrateTypes_Update', MASTER_CRATE_DELETE: 'CrateTypes_Delete'
 };
 function checkGranularPermission(session, actionType) {
     const legacy = !PRIV_ACTIONS.has(actionType);            // بدون جلسة / بدون صلاحيات مزامَنة: المدير فقط للعمليات الحساسة
@@ -2106,14 +2116,16 @@ th { background: #5A0817; color: white; }
                 item_level_prices: arr('item_level_prices'),
                 last_prices: arr('last_prices'),
                 weighbridge_tickets: arr('weighbridge_tickets'),
-                // الأقسام اللي الويب محتاجها عشان يطلع نفس أرصدة الكمبيوتر: الأرشيف والتسويات.
-                // من غير السطور دي السيرفر بيرميها والويب يفضل بأرقام مختلفة.
+                // ===== أقسام الأرشيف والتسويات (بناء 1.0.0.50) =====
+                // الحركات المؤرشفة والتسويات ماكانتش بتوصل السحابة أصلاً، فرواتب العملاء على الويب
+                // كانت أقل من الحقيقة (سند قبض مؤرشف = العميل مديون أكتر مما هو).
                 archived_sales: arr('archived_sales'),
                 archived_collections: arr('archived_collections'),
                 settlements: arr('settlements'),
                 archived_sales_meta: body.archived_sales_meta || previousAgency.archived_sales_meta || null,
                 archived_collections_meta: body.archived_collections_meta || previousAgency.archived_collections_meta || null,
                 settlements_meta: body.settlements_meta || previousAgency.settlements_meta || null,
+                // آخر إقفال سنوي ساري: أي حركة أقدم منه مدوّرة في الرصيد الافتتاحي.
                 balance_cutoff_date: body.balance_cutoff_date || previousAgency.balance_cutoff_date || '2000-01-01',
                 // إعدادات الوكالة المشتركة بين الكمبيوتر والهاتف (اسم الوكالة، الشعار، التفعيل،
                 // كلمة مرور الحذف، كود المبرمج، إعداد الميزان، المقاييس، التصنيفات...).
@@ -3589,6 +3601,8 @@ document.getElementById('go').onclick=load; load();
             // أرصدة البنوك أرقام خزنة: لغير المصرح له بتتصفّر، والحسابات نفسها بتفضل عشان تحويلات الموظفين.
             const bankAccounts = sessPriv ? V(data.bank_accounts) : V(data.bank_accounts).map(b => Object.assign({}, b, { Balance: 0, balance: 0 }));
             const checks = V(data.checks);
+            // حركات الدرج (حقن/سحب نقدية) من نفس اللقطة اللي الكمبيوتر بيرفعها.
+            const cashInjections = V(data.cash_injections);
             const weighbridgeTickets = V(data.weighbridge_tickets);
 
             // ===== أرقام الشاشات المشتقة =====
@@ -3599,7 +3613,35 @@ document.getElementById('go').onclick=load; load();
             const logicalDay = String(data.logical_date || todayC).slice(0, 10);
             const ledger = await webdata.ledgerFigures(redis, key);
             const closedYears = await webdata.readSection(redis, key, 'ClosedFiscalYears');
-            const balances = webdata.customerBalances({ customers, sales: recentSales, collections, closedYears, logicalDate: logicalDay });
+            // أقسام الأرشيف والتسويات: ممكن تيجي على مقاطع (Version/Chunk/Complete)، فبنمرّها على
+            // بروتوكول التجميع قبل أي حساب — الأرصدة ما بتتحسبش على أرشيف نصّه وصل.
+            const archivedSalesSec = await webdata.resolveSection(redis, key, 'archived_sales', V(data.archived_sales), data.archived_sales_meta);
+            const archivedCollectionsSec = await webdata.resolveSection(redis, key, 'archived_collections', V(data.archived_collections), data.archived_collections_meta);
+            const settlementsSec = await webdata.resolveSection(redis, key, 'settlements', V(data.settlements), data.settlements_meta);
+            const balanceCutoffDate = data.balance_cutoff_date || null;
+            const archiveState = {
+                archivedSales: archivedSalesSec,
+                archivedCollections: archivedCollectionsSec,
+                settlements: settlementsSec,
+                cutoff: webdata.balanceCutoff(balanceCutoffDate, closedYears, logicalDay),
+                incomplete: !archivedSalesSec.complete || !archivedCollectionsSec.complete || !settlementsSec.complete,
+            };
+            const balances = webdata.customerBalances({
+                customers,
+                sales: recentSales,
+                collections,
+                closedYears,
+                logicalDate: logicalDay,
+                archivedSales: archivedSalesSec.rows,
+                archivedCollections: archivedCollectionsSec.rows,
+                settlements: settlementsSec.rows,
+                cutoffDate: balanceCutoffDate,
+            });
+            // الأرشيف والتسويات لو لسه بيتحمّلوا على مقاطع، الأرصدة ممكن تكون ناقصة —
+            // الشاشة بتقول ده صريح بدل ما رقم ناقص يعدّي كأنه نهائي.
+            const archiveWarn = archiveState.incomplete
+                ? `<div class="sync-note stale">⚠️ سجل الأرشيف والتسويات لسه بيتحمّل من الكمبيوتر (مقاطع ${esc(String((archiveState.archivedSales.rowsSoFar || 0)))} من ${esc(String(archiveState.archivedSales.totalRows || '?'))}). الأرصدة المعروضة على أساس آخر مجموعة كاملة، وبتتطابق لما التحميل يكتمل.</div>`
+                : '';
             const pendingList = webdata.pendingInvoices(recentSales);
             const allChecks = await webdata.allChecks(redis, key, checks);
             const dayFigures = webdata.daySales(recentSales, logicalDay);
@@ -3773,6 +3815,38 @@ document.getElementById('go').onclick=load; load();
     // الفواتير الآجلة (مجمعة بالفاتورة زي شاشة الديسكتوب) — بيستخدمها مربع «سداد لفاتورة محددة» في العميل.
     const PENDING_LIST = pendingList.map(p => ({ invoiceNo: p.invoiceNo, customer: p.customer, remaining: p.remaining, date: p.date }));
             const C_SUPP = suppliers.map(x => ({ n: getName(x), cm: toN(x.DefaultCommission || x.defaultCommission || 5) }));
+            // ===== صفوف شاشة البيانات الأساسية (MasterDataWindow) بنفس أعمدتها =====
+            // كل حقل هنا من نفس عمود الكمبيوتر اللي الشاشة بتقراه؛ الرصيد من معادلة v_customer_balances_live
+            // (بقى فيها الأرشيف والتسويات بعد ما الكمبيوتر بقى يرفعهم).
+            const M_CUST = customers.map(c => ({
+                id: toN(c.Id || c.id), code: String(c.Code || c.code || ''),
+                name: getName(c), phone: String(c.Phone || c.phone || ''),
+                nationalId: String(c.NationalId || c.nationalId || ''), address: String(c.Address || c.address || ''),
+                creditLimit: toN(c.CreditLimit || c.creditLimit), creditDays: toN(c.CreditDays || c.creditDays),
+                openingBalance: toN(c.OpeningBalance || c.openingBalance),
+                openingBalanceType: String(c.OpeningBalanceType || c.openingBalanceType || 'عليه (مدين)'),
+                openingCrates: toN(c.OpeningCrates || c.openingCrates), openingCratesPrice: toN(c.OpeningCratesPrice || c.openingCratesPrice),
+                priceLevelId: toN(c.PriceLevelId || c.priceLevelId),
+                taxRegistered: c.TaxRegistered === true || c.taxRegistered === true,
+                taxNo: String(c.TaxRegistrationNo || c.taxRegistrationNo || ''),
+                totalPurchases: toN(c.TotalPurchases || c.totalPurchases), totalPaid: toN(c.TotalPaid || c.totalPaid),
+                isActive: c.IsActive === undefined ? (c.isActive === undefined ? true : c.isActive !== false) : c.IsActive !== false,
+                balance: getBalance(c),
+            }));
+            const M_SUPP = suppliers.map(x => ({
+                id: toN(x.Id || x.id), code: String(x.Code || x.code || ''), name: getName(x),
+                phone: String(x.Phone || x.phone || ''), address: String(x.Address || x.address || ''),
+                commission: toN(x.DefaultCommission || x.defaultCommission),
+                taxRegistered: x.TaxRegistered === true || x.taxRegistered === true,
+                taxNo: String(x.TaxRegistrationNo || x.taxRegistrationNo || ''),
+                isActive: x.IsActive === undefined ? (x.isActive === undefined ? true : x.isActive !== false) : x.IsActive !== false,
+            }));
+            const M_ITEMS = items.map(x => ({
+                id: toN(x.Id || x.id), code: String(x.Code || x.code || ''), name: getName(x),
+                supplier: String(x.Supplier || x.supplier || ''), unit: String(x.Unit || x.unit || 'كجم'),
+                defaultPrice: toN(x.DefaultPrice || x.defaultPrice), defaultCostPrice: toN(x.DefaultCostPrice || x.defaultCostPrice),
+                barcode: String(x.Barcode || x.barcode || ''),
+            }));
 
             // بضاعة الأرضية مع عمر السيارة
             const stockRows = floorStock.map(f => {
@@ -3781,6 +3855,45 @@ document.getElementById('go').onclick=load; load();
                 const days = ld && getDate(ld) ? dayDiff(getDate(ld)) : null;
                 return { f, ve, su, days };
             });
+
+            // ===== كروت سيارات الأمانة (VehicleSupplyWindow): نفس حقول الكارت على الكمبيوتر =====
+            const vehCards = (() => {
+                const byKey = new Map();
+                for (const l of loads) {
+                    const su = getSupplier(l), ve = getVehicle(l), d = String(getDate(l)).slice(0, 10);
+                    const k = `${su} | ${ve} | ${getDate(l)}`;
+                    if (!byKey.has(k)) {
+                        byKey.set(k, {
+                            key: k, supplier: su, vehicle: ve, date: d,
+                            freight: toN(l.Freight || l.freight),
+                            freightType: String(l.FreightType || l.freightType || 'fixed'),
+                            commission: toN(l.Commission != null ? l.Commission : (l.commission != null ? l.commission : 5)),
+                            commissionType: String(l.CommissionType || l.commissionType || 'percent'),
+                            settled: l.IsSettled === true || l.isSettled === true,
+                            ageDays: d ? dayDiff(d) : null,
+                            items: [],
+                        });
+                    }
+                    byKey.get(k).items.push({ name: getItem(l), qtyIn: toN(l.QtyIn || l.qtyIn), weightIn: toN(l.WeightIn || l.weightIn), remainingQty: 0, remainingWeight: 0 });
+                }
+                const cards = Array.from(byKey.values());
+                for (const c of cards) {
+                    const rows = floorStock.filter(f => getVehicle(f) === c.vehicle && getSupplier(f) === c.supplier);
+                    for (const it of c.items) {
+                        const row = rows.find(f => getItem(f) === it.name);
+                        it.remainingQty = row ? toN(row.QtyRemaining ?? row.qtyRemaining) : 0;
+                        it.remainingWeight = row ? toN(row.WeightRemaining ?? row.weightRemaining) : 0;
+                    }
+                    c.qtyIn = c.items.reduce((n, x) => n + x.qtyIn, 0);
+                    c.weightIn = c.items.reduce((n, x) => n + x.weightIn, 0);
+                    c.remainingQty = c.items.reduce((n, x) => n + x.remainingQty, 0);
+                    c.remainingWeight = c.items.reduce((n, x) => n + (x.remainingWeight || 0), 0);
+                }
+                cards.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+                return cards;
+            })();
+            const openVehiclesCount = vehCards.filter(v => !v.settled && v.remainingQty > 0.01).length;
+            const closedVehiclesCount = vehCards.length - openVehiclesCount;
 
             // صفحات بوابة الويب → مفاتيح كتالوج الترخيص. أي صفحة مقفولة تفضل ظاهرة باهتة وعليها 🔒،
             // والضغط عليها بيطلع رسالة الترقية بدل ما يفتحها (زي الكمبيوتر والموبايل بالظبط).
@@ -4233,6 +4346,7 @@ td { white-space: nowrap; }
             </div>
             ${syncLine}
             ${partiesWarn}
+            ${archiveWarn}
             <div class="home-grid">
                 <div class="big-card c-treasury" onclick="switchTab('tab-treasury')">
                     <div class="bc-top"><span class="bc-ico">💰</span>رصيد الدرج</div>
@@ -4317,7 +4431,39 @@ td { white-space: nowrap; }
         <div id="tab-settings" class="tab-content">
 <div class="act-row"><button type="button" class="btn" style="background:#2A040B" onclick="switchTab('tab-key')">🔑 كود الوكالة والاقتران</button><button type="button" class="btn" style="background:#2A040B" onclick="switchTab('tab-shop')">🧾 ضريبة القيمة المضافة</button><button type="button" class="btn" style="background:#2A040B" onclick="switchTab('tab-eta')">🧾 الفاتورة الإلكترونية</button><button type="button" class="btn" style="background:#2A040B" onclick="switchTab('tab-printer')">🖨️ إعدادات الطابعات</button><button type="button" class="btn" style="background:#2A040B" onclick="switchTab('tab-postingrules')">🧩 قواعد الترحيل</button><button type="button" class="btn" style="background:#2A040B" onclick="switchTab('tab-ai')">🤖 استوديو الذكاء الاصطناعي</button><button type="button" class="btn" style="background:#2A040B" onclick="switchTab('tab-dashprofits')">📈 أرباح لوحة المعلومات</button><button type="button" class="btn" style="background:#2A040B" onclick="switchTab('tab-customscreens')">📑 الدفاتر المخصصة</button></div>
             <div class="pg-head"><button type="button" class="back-btn" onclick="switchTab('tab-dash')">▸ الرئيسية</button><h3>⚙️ لوحة الإعدادات</h3></div>
-            <div class="card">
+
+            <!-- المستخدمون والصلاحيات: نفس أعمدة UsersWindow على الكمبيوتر (الحالة/اسم الدخول/الاسم/المسمى/الدور/الصلاحيات) -->
+            <h4 class="sec">👥 المستخدمون والصلاحيات</h4>
+            <div class="act-row"><button type="button" class="btn" style="background:#5A0817" onclick="usersLoad()">🔄 تحديث من الكمبيوتر</button></div>
+            <div id="usersState" class="note" style="margin:6px 0">اضغط «تحديث من الكمبيوتر» لعرض حسابات المستخدمين وصلاحياتهم.</div>
+            <div id="usersBody"></div>
+            <div class="form-card" style="margin-top:10px">
+                <h3 style="margin-top:0;color:#5A0817;" id="userFormTitle">➕ مستخدم جديد</h3>
+                <form onsubmit="userSave(event)">
+                    <input type="hidden" name="id" value="0" />
+                    <div class="grid-2">
+                        <div><label>اسم الدخول</label><input type="text" name="username" required /></div>
+                        <div><label>الاسم بالكامل</label><input type="text" name="fullName" required /></div>
+                    </div>
+                    <div class="grid-2">
+                        <div><label>كلمة السر (فاضية في التعديل = تفضل زي ما هي)</label><input type="password" name="password" autocomplete="new-password" /></div>
+                        <div><label>المسمى الوظيفي</label><input type="text" name="jobTitle" value="محاسب" /></div>
+                    </div>
+                    <div class="grid-2">
+                        <div><label>الدور</label><select name="role"><option value="محاسب">محاسب</option><option value="admin">مدير عام</option></select></div>
+                        <div><label>الحالة</label>
+                            <label style="display:flex;gap:8px;align-items:center;font-weight:normal;margin-top:6px"><input type="checkbox" name="isActive" checked style="width:auto;margin:0" /> الحساب نشط</label>
+                        </div>
+                    </div>
+                    <div class="act-row">
+                        <button type="submit" class="submit-btn" data-write="user.save" data-lic="Settings_Users" style="width:auto">💾 حفظ المستخدم</button>
+                        <button type="button" class="btn" id="userCancel" style="display:none;background:#B91C1C" onclick="userReset()">إلغاء التعديل</button>
+                    </div>
+                    <p class="note" style="margin:8px 0 0">تعديل الصلاحيات التفصيلية (سطح المكتب/الموبايل/السيرفر) من شاشة الكمبيوتر «المستخدمون والصلاحيات» — الويب بيعرض الصلاحيات الممنوحة زي ما هي.</p>
+                </form>
+            </div>
+
+            <div class="card" style="margin-top:10px">
                 <button type="button" class="btn" onclick="loadSettingsSummary()">تحديث</button>
                 <div id="setState" style="margin-top:8px;font-size:13px;color:#666">عرض فقط — هتبقى متاحة في التحديثات الجاية.</div>
                 <div id="setBody" style="margin-top:8px"></div>
@@ -4363,8 +4509,19 @@ td { white-space: nowrap; }
                     </select></label>
                     <button type="button" class="btn" onclick="loadArchive()">تحديث</button>
                 </div>
-                <div id="arState" style="margin-top:8px;font-size:13px;color:#666">عرض فقط — هتبقى متاحة في التحديثات الجاية.</div>
+                <div id="arState" style="margin-top:8px;font-size:13px;color:#666">اضغط «تحديث» لعرض أرشيف الكمبيوتر.</div>
                 <div id="arBody" style="margin-top:8px"></div>
+            </div>
+
+            <!-- النسخ الاحتياطي: إنشاء/استرجاع النسخة بيتم من الكمبيوتر (مفيش أمر للويب)،
+                 والترحيل اليدوي للأرشيف ليه أمر backup.runArchive ومقفول ببوابة الكتابة. -->
+            <div class="card" style="margin-top:10px">
+                <h3 style="margin-top:0;color:#5A0817;">💾 النسخ الاحتياطي والأرشفة</h3>
+                <div class="grid-2">
+                    <div><label>ترحيل يدوي للأرشيف: أقدم من (أيام)</label><input type="number" id="arDays" step="1" min="1" value="90" /></div>
+                    <div style="display:flex;align-items:end"><button type="button" class="btn" style="background:#5A0817" data-write="backup.runArchive" data-lic="Manual_Archive" onclick="arRunArchive()">🗄️ ترحيل يدوي للأرشيف</button></div>
+                </div>
+                <p class="note" style="margin:8px 0 0">إنشاء النسخة الاحتياطية واسترجاعها بيتعملوا من شاشة الكمبيوتر «النسخ الاحتياطي والأرشيف» (ملف على جهاز الكمبيوتر). الويب بيعرض الأرشيف ويرجّع منه، ومش بينزّل نسخة كاملة من قاعدة البيانات.</p>
             </div>
         </div>
 
@@ -4440,6 +4597,56 @@ td { white-space: nowrap; }
                 <div class="tile">تحصيلات الفترة<b data-sum="in" data-unit=" ج">0 ج</b></div>
             </div>
             <p class="note">صافي الربح يحسبه برنامج الكمبيوتر وقت المزامنة. مبيعات ومصروفات وتحصيلات الفترة هنا <b>مجموع جزئي</b> لآخر الصفوف اللي وصلت من الكمبيوتر (بحد أقصى 600 صف)، مش تقرير الفترة الكامل — استخدم تقرير الكمبيوتر للأرقام النهائية.</p>
+            <h4 class="sec">🔐 الإقفال: اليومية والشهر والسنة</h4>
+            <div class="form-card">
+                <h3 style="margin-top:0;color:#5A0817;">⏸️ اليومية</h3>
+                <div class="act-row">
+                    <button type="button" class="btn" style="background:#5A0817" data-write="day.close" data-lic="Day_Freeze" onclick="fiscalDayClose()">⏸️ تجميد وإنهاء اليومية وبدء يومية جديدة</button>
+                </div>
+                <div class="grid-2" style="margin-top:8px">
+                    <div><label>تاريخ اليومية المراد فك تجميدها</label><input type="date" id="fcReopenDate" value="${esc(logicalDay)}" /></div>
+                    <div style="display:flex;align-items:end"><button type="button" class="btn" style="background:#B45309" data-write="day.reopen" data-lic="Day_Reopen" onclick="fiscalDayReopen()">🔓 إلغاء تجميد اليومية</button></div>
+                </div>
+                <p class="note" style="margin:8px 0 0">تجميد اليومية بيرفض لو فيه ورديات مفتوحة (زي الكمبيوتر)، وبياخد نسخة احتياطية قبل ما يبدأ يومية جديدة.</p>
+            </div>
+
+            <div class="form-card">
+                <h3 style="margin-top:0;color:#5A0817;">📅 إقفال الشهر</h3>
+                <div class="grid-2">
+                    <div><label>السنة</label><select id="fcMonthYear"></select></div>
+                    <div><label>الشهر</label><select id="fcMonth">
+                        <option value="1">1 — يناير</option><option value="2">2 — فبراير</option><option value="3">3 — مارس</option>
+                        <option value="4">4 — أبريل</option><option value="5">5 — مايو</option><option value="6">6 — يونيو</option>
+                        <option value="7">7 — يوليو</option><option value="8">8 — أغسطس</option><option value="9">9 — سبتمبر</option>
+                        <option value="10">10 — أكتوبر</option><option value="11">11 — نوفمبر</option><option value="12">12 — ديسمبر</option>
+                    </select></div>
+                </div>
+                <button type="button" class="btn" style="background:#5A0817;margin-top:8px" data-write="fiscal.closeMonth" data-lic="Fiscal_CloseYear" onclick="fiscalCloseMonth()">🔒 اعتماد وإقفال الشهر وتجميد أيامه</button>
+            </div>
+
+            <div class="form-card">
+                <h3 style="margin-top:0;color:#5A0817;">🗓️ الإقفال السنوي</h3>
+                <div class="grid-2">
+                    <div><label>السنة المالية</label><select id="fcYear"></select></div>
+                    <div><label>خيارات الإقفال</label>
+                        <label style="display:flex;gap:8px;align-items:center;font-weight:normal;margin-top:6px"><input type="checkbox" id="fcRollover" checked style="width:auto;margin:0" /> ترحيل الأرصدة للسنة الجديدة</label>
+                        <label style="display:flex;gap:8px;align-items:center;font-weight:normal"><input type="checkbox" id="fcGenerateOpening" checked style="width:auto;margin:0" /> توليد قيود الأرصدة الافتتاحية</label>
+                    </div>
+                </div>
+                <label style="display:flex;gap:8px;align-items:center;font-weight:normal;margin-top:6px"><input type="checkbox" id="fcNoBackup" style="width:auto;margin:0" /> أكمل حتى لو تعذّرت النسخة الاحتياطية التلقائية (غير مُستحسن)</label>
+                <button type="button" class="btn" style="background:#B91C1C;margin-top:8px" data-write="fiscal.closeYear" data-lic="Fiscal_CloseYear" onclick="fiscalCloseYear()">🔒 تنفيذ الإقفال السنوي وترحيل الأرباح</button>
+                <p class="note" style="margin:8px 0 0">الكمبيوتر بياخد نسخة احتياطية قبل الإقفال؛ لو فشلت بيرفض ويكمّل بس لو أكّدت الخيار فوق.</p>
+            </div>
+
+            <div class="form-card">
+                <h3 style="margin-top:0;color:#5A0817;">🔓 فك إقفال فترة</h3>
+                <p class="note" style="margin-top:0">فك الإقفال على الكمبيوتر بيطلب رقم الفترة (recordId) ومتاح للمدير العام فقط. اكتبه هنا لو عندك رقمه من شاشة الكمبيوتر.</p>
+                <div class="grid-2">
+                    <div><label>رقم فترة الإقفال (recordId)</label><input type="number" id="fcReopenId" step="1" min="1" /></div>
+                    <div style="display:flex;align-items:end"><button type="button" class="btn" style="background:#B45309" data-write="fiscal.reopen" data-lic="Fiscal_CloseYear" onclick="fiscalReopen()">🔓 إلغاء وفك الإقفال</button></div>
+                </div>
+            </div>
+
             <h4 class="sec">فواتير المبيعات</h4>
             <div class="tbl-wrap"><table>
                 <thead><tr><th>الفاتورة</th><th>التاريخ</th><th>العميل</th><th>الصنف</th><th>الإجمالي</th></tr></thead>
@@ -4484,6 +4691,34 @@ td { white-space: nowrap; }
                 <div class="tile">إجمالي الخزنة<b>${fm(drawerCash + bankTotal)} ج</b></div>
                 <div class="tile red">مصروفات الفترة<b data-sum="exp" data-unit=" ج">0 ج</b></div>
             </div>
+            <h4 class="sec">💵 حركة الدرج (حقن وسحب نقدية)</h4>
+            <div class="form-card">
+                <form onsubmit="cashInjectSubmit(event)">
+                    <div class="grid-2">
+                        <div><label>نوع الحركة</label>
+                            <select name="type">
+                                <option value="حقن">حقن نقدية للدرج</option>
+                                <option value="سحب">سحب نقدية من الدرج</option>
+                            </select>
+                        </div>
+                        <div><label>المبلغ (ج)</label><input type="number" name="amount" step="0.01" min="0.01" required /></div>
+                    </div>
+                    <div class="grid-2">
+                        <div><label>البيان / السبب</label><input type="text" name="reason" placeholder="مثال: تغذية الدرج من الخزينة" /></div>
+                        <div><label>التاريخ</label><input type="date" name="date" value="${esc(logicalDay)}" /></div>
+                    </div>
+                    <button type="submit" class="submit-btn" data-lic="Treasury_CashInjection" data-write="cash.inject" style="width:auto">💾 تسجيل حركة الدرج</button>
+                    <p class="note" style="margin:8px 0 0">الحركة بتتنفّذ على الكمبيوتر (cash.inject) وبتتطلب وردية مفتوحة لنفس المستخدم — نفس شرط شاشة الدرج هناك.</p>
+                </form>
+            </div>
+            ${cashInjections.length ? `<div class="tbl-wrap"><table><thead><tr><th>التاريخ</th><th>النوع</th><th>المبلغ</th><th>البيان</th><th>بواسطة</th></tr></thead><tbody>${cashInjections.slice(0, 50).map(c => `<tr>
+                <td>${esc(String(c.Date || c.date || '').slice(0, 10))}</td>
+                <td>${esc(c.Type || c.type || '')}</td>
+                <td>${fm(c.Amount || c.amount)} ج</td>
+                <td>${esc(c.Reason || c.reason || '')}</td>
+                <td>${esc(c.CreatedBy || c.createdBy || '')}</td>
+            </tr>`).join('')}</tbody></table></div>` : '<div class="empty">لا توجد حركات درج مسجلة.</div>'}
+
             <h4 class="sec">🏦 الحسابات البنكية</h4>
             ${bankAccounts.length ? `<div class="tbl-wrap"><table><tr><th>البنك / الحساب</th><th>رقم الحساب</th><th>الرصيد</th></tr>${bankAccounts.map(b => `<tr><td><b>${esc(b.BankName || b.bankName)}</b> (${esc(b.AccountName || b.accountName)})</td><td>${esc(b.AccountNumber || b.accountNumber)}</td><td>${fm(b.Balance || b.balance)} ج</td></tr>`).join('')}</table></div>` : '<div class="empty">لا توجد حسابات بنكية مسجلة.</div>'}
             <h4 class="sec">🧾 الشيكات</h4>
@@ -4843,8 +5078,61 @@ td { white-space: nowrap; }
 
         <!-- 4. ساحة توريد السيارات -->
         <div id="tab-load" class="tab-content">
-<div class="act-row"><button type="button" class="btn" style="background:#2A040B" onclick="switchTab('tab-stock')">📦 جرد بضاعة الأرضية</button><button type="button" class="btn" style="background:#2A040B" onclick="switchTab('tab-settle')">🚛 تصفية سيارات الأمانة</button></div>
-            <div class="form-card">
+            <div class="pg-head"><h3>🚛 ساحة توريد وتصفية السيارات (الأمانة)</h3></div>
+            <!-- نفس شريط شاشة الكمبيوتر VehicleSupplyWindow: عدّادات + جرد الأرضية + إضافة سيارة + تصفية + تحديث -->
+            <div class="act-row">
+                <span class="bdg green" style="padding:6px 10px">${openVehiclesCount} سيارة مفتوحة</span>
+                <span class="bdg red" style="padding:6px 10px">${closedVehiclesCount} سيارة منتهية</span>
+                <button type="button" class="btn" style="background:#2A040B" onclick="switchTab('tab-stock')">📦 جرد بضاعة الأرضية</button>
+                <button type="button" class="btn" style="background:#0D7857" onclick="document.getElementById('loadFormCard').scrollIntoView({behavior:'smooth'})">➕ إضافة سيارة جديدة</button>
+                <button type="button" class="btn" data-lic="Vehicles_Settle" onclick="switchTab('tab-settle')">📑 تصفية سيارة أمانة</button>
+                <button type="button" class="btn" onclick="location.reload()">🔄 تحديث القائمة</button>
+            </div>
+
+            <div id="vehCards" style="display:flex;flex-wrap:wrap;gap:10px;margin:10px 0">
+            ${vehCards.length === 0 ? '<div class="note">مفيش سيارات مسجّلة في اللقطة. سجّل سيارة من الفورم تحت.</div>' : vehCards.map(v => `
+                <div class="card" style="width:340px;border:1.5px solid #D4AF37;border-radius:10px;padding:10px;background:${v.settled || v.remainingQty <= 0.01 ? '#F6F1EE' : '#FFFFFF'}">
+                    <div style="background:${v.settled || v.remainingQty <= 0.01 ? '#5A3A40' : '#5A0817'};color:#fff;border-radius:6px;padding:8px;margin-bottom:8px">
+                        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
+                            <div>
+                                <b style="font-size:14px">🚛 ${esc(v.vehicle || 'بدون رقم')}</b>
+                                <div style="font-size:11.5px;color:#D4AF37">${esc(v.supplier)}</div>
+                            </div>
+                            <div style="text-align:left">
+                                <div style="font-size:11px">${esc(v.date)}</div>
+                                ${v.settled || v.remainingQty <= 0.01 ? '<span class="bdg green" style="margin-top:4px">✓ منتهية</span>' : `<span class="bdg" style="margin-top:4px">${v.ageDays == null ? '' : v.ageDays + ' يوم'}</span>`}
+                            </div>
+                        </div>
+                    </div>
+                    <div style="font-size:11.5px;line-height:1.9">
+                        <div>النولون: <b>${fm(v.freight)} ج</b> ${v.freightType === 'per_kg' ? '(بالكيلو)' : '(ثابت)'}</div>
+                        <div>العمولة: <b>${v.commission}${v.commissionType === 'percent' ? '%' : ' ج'}</b></div>
+                        <div>الوارد: <b>${fm0(v.qtyIn)} ق / ${v.weightIn.toFixed(1)} ك</b></div>
+                        <div>المتبقي: <b style="color:${v.remainingQty > 0.01 ? '#DC2626' : '#0D7857'}">${fm0(v.remainingQty)} ق / ${v.remainingWeight.toFixed(1)} ك</b></div>
+                    </div>
+                    <details style="margin-top:6px">
+                        <summary style="cursor:pointer;color:#5A0817;font-weight:bold;font-size:12px">📦 قائمة أصناف الحمولة (اضغط للعرض)</summary>
+                        <table style="margin-top:6px;width:100%;font-size:11px">
+                            <thead><tr><th>الصنف</th><th>وارد</th><th>متبقي</th><th>الحالة</th></tr></thead>
+                            <tbody>
+                            ${v.items.map(it => `<tr>
+                                <td><b>${esc(it.name)}</b></td>
+                                <td>${fm0(it.qtyIn)} ق</td>
+                                <td>${fm0(it.remainingQty)} ق</td>
+                                <td>${it.remainingQty > 0.01 ? '<span class="bdg amber">متاح</span>' : '<span class="bdg green">خلص</span>'}</td>
+                            </tr>`).join('')}
+                            </tbody>
+                        </table>
+                    </details>
+                    <div class="act-row" style="margin-top:8px;justify-content:center">
+                        <button type="button" class="btn" data-lic="Vehicles_Edit" onclick="vehNotOnWeb('تعديل السيارة')">✏️ تعديل</button>
+                        <button type="button" class="btn" style="background:#B91C1C" data-lic="Vehicles_Delete" data-write="vehicle.delete" onclick="vehDelete('${esc(v.key)}')">🗑️ حذف السيارة</button>
+                        ${v.settled || v.remainingQty <= 0.01 ? `<button type="button" class="btn" style="background:#0D7857" data-lic="Vehicles_Settle" onclick="vehSettle('${esc(v.supplier)}','${esc(v.vehicle)}','${esc(v.date)}')">🔒 تصفية</button>` : ''}
+                    </div>
+                </div>`).join('')}
+            </div>
+
+            <div class="form-card" id="loadFormCard">
                 <h3 style="margin-top:0;color:#5A0817;">🚚 توريد وتنزيل سيارة بالأرضية</h3>
                 <div class="grid-2">
                     <div>
@@ -5203,35 +5491,267 @@ td { white-space: nowrap; }
 
         <!-- 14. دليل الحسابات -->
         <div id="tab-master" class="tab-content">
-<div class="act-row"><button type="button" class="btn" style="background:#2A040B" onclick="switchTab('tab-statement')">📑 كشف حساب موحد (عميل/مورد)</button></div>
-            <div class="form-card priv-only">
-                <h3 style="margin-top:0;color:#5A0817;">➕ إضافة عميل أو مورد</h3>
-                <form onsubmit="handlePartySubmit(event)">
-                    <div class="grid-2">
-                        <div><label>النوع</label><select name="Kind" onchange="this.form.Extra.placeholder = this.value === 'c' ? 'الحد الائتماني (اختياري)' : 'نسبة العمولة %'; toggleSupplierConfirm(this.form)"><option value="c">عميل</option><option value="s">مورد</option></select></div>
-                        <div><label>الاسم</label><input type="text" name="Name" required /></div>
-                    </div>
-                    <div class="grid-2">
-                        <div><label>الهاتف</label><input type="text" name="Phone" /></div>
-                        <div><label>حد ائتماني / عمولة</label><input type="number" name="Extra" step="0.5" placeholder="الحد الائتماني (اختياري)" /></div>
-                    </div>
-                    <div id="supplierConfirmBox" style="display:none;margin-top:8px;">
-                        <label style="display:flex;gap:8px;align-items:center;font-weight:normal;">
-                            <input type="checkbox" name="CommissionConfirmed" style="width:auto;margin:0;" />
-                            أؤكد نسبة العمولة الافتراضية للمورد (نفس تأكيد شاشة الموردين على الكمبيوتر)
-                        </label>
-                    </div>
-                    <button type="submit" class="submit-btn">💾 حفظ وتمرير للمزامنة</button>
-                </form>
+            <div class="pg-head"><h3>🗂️ البيانات الأساسية</h3></div>
+
+            <!-- نفس تبويبات شاشة الكمبيوتر MasterDataWindow: كروت العملاء / كروت الموردين / دليل الأصناف / درجات الفرز والصناديق -->
+            <div class="act-row" style="gap:6px">
+                <button type="button" class="btn msub-btn active" data-msub="cust" onclick="switchMasterTab('cust')">👥 كروت العملاء</button>
+                <button type="button" class="btn msub-btn" data-msub="supp" onclick="switchMasterTab('supp')">🚛 كروت الموردين</button>
+                <button type="button" class="btn msub-btn" data-msub="items" onclick="switchMasterTab('items')">📦 دليل الأصناف والباركود</button>
+                <button type="button" class="btn msub-btn" data-msub="gc" onclick="switchMasterTab('gc')">🏷️ درجات الفرز والصناديق</button>
             </div>
-            <h3>👥 العملاء والموردين (${customers.length} عميل / ${suppliers.length} مورد)</h3>
-            <div class="tbl-wrap"><table>
-                <thead><tr><th>الاسم</th><th>الصفة</th><th>المديونية / الرصيد</th><th>إجراء</th></tr></thead>
-                <tbody>
-                ${customers.map(c => `<tr><td>${esc(getName(c))}</td><td>عميل</td><td>${getBalance(c).toLocaleString()} ج</td><td><button type="button" class="mini-btn" data-n="${esc(getName(c))}" onclick="openStatement('c', this.getAttribute('data-n'))">📄 كشف</button></td></tr>`).join('')}
-                ${suppliers.map(s => `<tr><td>${esc(getName(s))}</td><td>مورد</td><td>عمولة: ${esc(s.DefaultCommission || s.defaultCommission || 0)}%</td><td><button type="button" class="mini-btn" data-n="${esc(getName(s))}" onclick="openStatement('s', this.getAttribute('data-n'))">📄 كشف</button></td></tr>`).join('')}
-                </tbody>
-            </table></div>
+            <div id="mstMsg" class="note" style="display:none;margin:6px 0"></div>
+
+            <!-- ================= كروت العملاء ================= -->
+            <div id="msub-cust" class="msub">
+                <div class="form-card">
+                    <h3 style="margin-top:0;color:#5A0817;" id="mstCustTitle">➕ تسجيل عميل جديد</h3>
+                    <form onsubmit="mstSaveCustomer(event)">
+                        <input type="hidden" name="id" value="0" />
+                        <div class="grid-2">
+                            <div><label>اسم العميل</label><input type="text" name="name" required /></div>
+                            <div><label>الهاتف</label><input type="text" name="phone" /></div>
+                        </div>
+                        <div class="grid-2">
+                            <div><label>الرقم القومي</label><input type="text" name="nationalId" /></div>
+                            <div><label>العنوان</label><input type="text" name="address" /></div>
+                        </div>
+                        <div class="grid-2">
+                            <div><label>سقف الائتمان (ج)</label><input type="number" step="0.01" name="creditLimit" value="0" /></div>
+                            <div><label>أيام الائتمان</label><input type="number" step="1" name="creditDays" value="0" /></div>
+                        </div>
+                        <div class="grid-2">
+                            <div><label>الرصيد الافتتاحي</label><input type="number" step="0.01" name="openingBalance" value="0" /></div>
+                            <div><label>نوع الرصيد الافتتاحي</label>
+                                <select name="openingBalanceType">
+                                    <option value="عليه (مدين)" selected>عليه (مدين)</option>
+                                    <option value="له (دائن)">له (دائن)</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div class="grid-2">
+                            <div><label>برانيك افتتاحية (عدد)</label><input type="number" step="1" name="openingCrates" value="0" oninput="mstCrateTotal(this.form)" /></div>
+                            <div><label>سعر رهن الصندوق (ج)</label><input type="number" step="0.01" name="openingCratesPrice" value="0" oninput="mstCrateTotal(this.form)" /></div>
+                        </div>
+                        <div class="note" id="mstCrateTotalLine">إجمالي رهن البرانيك: 0 ج</div>
+                        <div class="grid-2">
+                            <div><label>مستوى السعر (رقم، اختياري)</label><input type="number" step="1" name="priceLevelId" value="0" /></div>
+                            <div><label>مسجّل في الضريبة</label>
+                                <label style="display:flex;gap:8px;align-items:center;font-weight:normal;margin-top:6px">
+                                    <input type="checkbox" name="taxRegistered" style="width:auto;margin:0" onchange="this.form.taxRegistrationNo.disabled = !this.checked" />
+                                    <span>مسجّل في الضريبة</span>
+                                </label>
+                            </div>
+                        </div>
+                        <div class="grid-2">
+                            <div><label>رقم التسجيل الضريبي</label><input type="text" name="taxRegistrationNo" disabled /></div>
+                            <div><label>ربط الكارت</label>
+                                <label style="display:flex;gap:8px;align-items:center;font-weight:normal;margin-top:6px;color:#0D7857">
+                                    <input type="checkbox" name="alsoSupplier" style="width:auto;margin:0" />
+                                    <span>هذا العميل مورد أيضاً لدى الوكالة (إنشاء كارت مورد)</span>
+                                </label>
+                            </div>
+                        </div>
+                        <div class="act-row">
+                            <button type="submit" class="submit-btn" data-lic="MasterData__BtnSaveCustomerClick" data-write="master.customer.save" style="width:auto">💾 حفظ العميل</button>
+                            <button type="button" class="btn" id="mstCustCancel" style="display:none;background:#B91C1C" onclick="mstReset('cust')">إلغاء التعديل</button>
+                        </div>
+                    </form>
+                </div>
+
+                <div class="act-row">
+                    <input type="text" id="mstCustSearch" placeholder="بحث بالاسم أو الكود أو الهاتف..." oninput="mstFilter('cust')" style="max-width:280px" />
+                    <button type="button" class="btn" style="background:#5A0817" onclick="mstOpenStatement('c')">📑 كشف حساب موحد (عميل/مورد)</button>
+                    <button type="button" class="btn" data-lic="Import_Excel" onclick="mstTemplate('customers')">📋 تحميل قالب استيراد</button>
+                    <button type="button" class="btn" data-lic="Import_Excel" data-write="master.import" onclick="mstImport('customer')">📥 استيراد Excel</button>
+                    <button type="button" class="btn" data-lic="Export_Excel" onclick="mstExport('customer')">📤 تصدير Excel</button>
+                </div>
+                <div class="act-row">
+                    <label style="display:flex;gap:6px;align-items:center;font-weight:normal"><input type="checkbox" id="mstCustAll" style="width:auto;margin:0" onchange="mstSelectAll('cust', this.checked)" /> تحديد الكل</label>
+                    <button type="button" class="btn" data-lic="Master_Customers_Edit" data-write="master.toggleActive" onclick="mstToggle('cust')">🔄 تفعيل/تعطيل المحددين</button>
+                    <button type="button" class="btn" data-lic="Master_Customers_Edit" onclick="mstEditSelected('cust')">✏️ تعديل العميل المحدد</button>
+                    <button type="button" class="btn" style="background:#B91C1C" data-lic="MasterData_Delete" data-write="master.delete" onclick="mstDelete('cust')">🗑️ حذف المحددين</button>
+                </div>
+                <div class="tbl-wrap"><table>
+                    <thead><tr>
+                        <th style="width:34px">✓</th><th>الكود</th><th>الاسم</th><th>الهاتف</th>
+                        <th>سقف الائتمان</th><th>إجمالي المشتريات</th><th>المسدد</th><th>الرصيد المتبقي</th>
+                        <th>الحالة</th><th>إجراء</th>
+                    </tr></thead>
+                    <tbody id="mstCustBody">
+                    ${M_CUST.map(c => `<tr data-id="${c.id}" data-name="${esc(c.name)}" data-search="${esc((c.name + ' ' + c.code + ' ' + c.phone).toLowerCase())}">
+                        <td><input type="checkbox" class="mst-chk-cust" value="${c.id}" style="width:auto;margin:0" /></td>
+                        <td>${esc(c.code)}</td>
+                        <td><b>${esc(c.name)}</b></td>
+                        <td dir="ltr">${esc(c.phone)}</td>
+                        <td>${fm(c.creditLimit)} ج</td>
+                        <td>${fm(c.totalPurchases)} ج</td>
+                        <td>${fm(c.totalPaid)} ج</td>
+                        <td style="font-weight:bold;color:${c.balance > 0 ? '#DC2626' : (c.balance < 0 ? '#0D7857' : '#1E1E1E')}">${fm(c.balance)} ج</td>
+                        <td>${c.isActive ? '🟢 نشط' : '⚪ موقوف'}</td>
+                        <td style="white-space:nowrap">
+                            <button type="button" class="mini-btn" onclick="mstFill('cust', ${c.id})">✏️</button>
+                            <button type="button" class="mini-btn" onclick="openStatement('c', this.closest('tr').getAttribute('data-name'))">📄 كشف</button>
+                        </td>
+                    </tr>`).join('')}
+                    </tbody>
+                </table></div>
+            </div>
+
+            <!-- ================= كروت الموردين ================= -->
+            <div id="msub-supp" class="msub" style="display:none">
+                <div class="form-card">
+                    <h3 style="margin-top:0;color:#5A0817;" id="mstSuppTitle">➕ تسجيل مورد جديد</h3>
+                    <form onsubmit="mstSaveSupplier(event)">
+                        <input type="hidden" name="id" value="0" />
+                        <div class="grid-2">
+                            <div><label>اسم المورد</label><input type="text" name="name" required /></div>
+                            <div><label>الهاتف</label><input type="text" name="phone" /></div>
+                        </div>
+                        <div class="grid-2">
+                            <div><label>العنوان</label><input type="text" name="address" /></div>
+                            <div><label>نسبة العمولة %</label><input type="number" step="0.5" name="commission" value="0" /></div>
+                        </div>
+                        <div class="grid-2">
+                            <div><label>رقم التسجيل الضريبي</label><input type="text" name="taxRegistrationNo" disabled /></div>
+                            <div><label>مسجّل في الضريبة</label>
+                                <label style="display:flex;gap:8px;align-items:center;font-weight:normal;margin-top:6px">
+                                    <input type="checkbox" name="taxRegistered" style="width:auto;margin:0" onchange="this.form.taxRegistrationNo.disabled = !this.checked" />
+                                    <span>مسجّل في الضريبة</span>
+                                </label>
+                            </div>
+                        </div>
+                        <label style="display:flex;gap:8px;align-items:center;font-weight:normal;color:#0D7857">
+                            <input type="checkbox" name="alsoCustomer" style="width:auto;margin:0" />
+                            <span>هذا المورد عميل أيضاً لدى الشركة (إنشاء كارت عميل)</span>
+                        </label>
+                        <label id="mstSuppConfirmBox" style="display:flex;gap:8px;align-items:center;font-weight:normal;margin-top:8px">
+                            <input type="checkbox" name="commissionConfirmed" style="width:auto;margin:0" />
+                            <span>أؤكد نسبة العمولة الافتراضية للمورد (نفس تأكيد شاشة الموردين على الكمبيوتر)</span>
+                        </label>
+                        <div class="act-row">
+                            <button type="submit" class="submit-btn" data-lic="MasterData__BtnSaveSupplierClick" data-write="master.supplier.save" style="width:auto">💾 حفظ المورد</button>
+                            <button type="button" class="btn" id="mstSuppCancel" style="display:none;background:#B91C1C" onclick="mstReset('supp')">إلغاء التعديل</button>
+                        </div>
+                    </form>
+                </div>
+
+                <div class="act-row">
+                    <input type="text" id="mstSuppSearch" placeholder="بحث باسم المورد أو الكود..." oninput="mstFilter('supp')" style="max-width:280px" />
+                    <button type="button" class="btn" style="background:#5A0817" onclick="mstOpenStatement('s')">📑 كشف حساب موحد (عميل/مورد)</button>
+                    <button type="button" class="btn" data-lic="Import_Excel" onclick="mstTemplate('suppliers')">📋 تحميل قالب استيراد</button>
+                    <button type="button" class="btn" data-lic="Import_Excel" data-write="master.import" onclick="mstImport('supplier')">📥 استيراد Excel</button>
+                    <button type="button" class="btn" data-lic="Export_Excel" onclick="mstExport('supplier')">📤 تصدير Excel</button>
+                </div>
+                <div class="act-row">
+                    <label style="display:flex;gap:6px;align-items:center;font-weight:normal"><input type="checkbox" id="mstSuppAll" style="width:auto;margin:0" onchange="mstSelectAll('supp', this.checked)" /> تحديد الكل</label>
+                    <button type="button" class="btn" data-lic="Suppliers_Update" data-write="master.toggleActive" onclick="mstToggle('supp')">🔄 تفعيل/تعطيل المحددين</button>
+                    <button type="button" class="btn" data-lic="Suppliers_Update" onclick="mstEditSelected('supp')">✏️ تعديل المورد المحدد</button>
+                    <button type="button" class="btn" style="background:#B91C1C" data-lic="MasterData_Delete" data-write="master.delete" onclick="mstDelete('supp')">🗑️ حذف المحددين</button>
+                </div>
+                <div class="tbl-wrap"><table>
+                    <thead><tr>
+                        <th style="width:34px">✓</th><th>الكود</th><th>اسم المورد</th><th>الهاتف</th><th>العنوان</th>
+                        <th>العمولة</th><th>الحالة</th><th>إجراء</th>
+                    </tr></thead>
+                    <tbody id="mstSuppBody">
+                    ${M_SUPP.map(x => `<tr data-id="${x.id}" data-name="${esc(x.name)}" data-search="${esc((x.name + ' ' + x.code + ' ' + x.phone).toLowerCase())}">
+                        <td><input type="checkbox" class="mst-chk-supp" value="${x.id}" style="width:auto;margin:0" /></td>
+                        <td>${esc(x.code)}</td>
+                        <td><b>${esc(x.name)}</b></td>
+                        <td dir="ltr">${esc(x.phone)}</td>
+                        <td>${esc(x.address)}</td>
+                        <td>${x.commission}%</td>
+                        <td>${x.isActive ? '🟢 نشط' : '⚪ موقوف'}</td>
+                        <td style="white-space:nowrap">
+                            <button type="button" class="mini-btn" onclick="mstFill('supp', ${x.id})">✏️</button>
+                            <button type="button" class="mini-btn" onclick="openStatement('s', this.closest('tr').getAttribute('data-name'))">📄 كشف</button>
+                        </td>
+                    </tr>`).join('')}
+                    </tbody>
+                </table></div>
+            </div>
+
+            <!-- ================= دليل الأصناف ================= -->
+            <div id="msub-items" class="msub" style="display:none">
+                <div class="form-card">
+                    <h3 style="margin-top:0;color:#5A0817;" id="mstItemTitle">➕ صنف جديد</h3>
+                    <form onsubmit="mstSaveItem(event)">
+                        <input type="hidden" name="id" value="0" />
+                        <div class="grid-2">
+                            <div><label>اسم الصنف</label><input type="text" name="name" required /></div>
+                            <div><label>المورد</label><select name="supplier" required>
+                                ${M_SUPP.map(x => `<option value="${esc(x.name)}">${esc(x.name)}</option>`).join('')}
+                            </select></div>
+                        </div>
+                        <div class="grid-2">
+                            <div><label>الوحدة</label><input type="text" name="unit" value="كجم" /></div>
+                            <div><label>الباركود</label><input type="text" name="barcode" /></div>
+                        </div>
+                        <div class="grid-2">
+                            <div><label>السعر الافتراضي (ج)</label><input type="number" step="0.01" name="defaultPrice" value="0" /></div>
+                            <div><label>سعر التكلفة (ج)</label><input type="number" step="0.01" name="defaultCostPrice" value="0" /></div>
+                        </div>
+                        <div class="act-row">
+                            <button type="submit" class="submit-btn" data-lic="Items_Add" data-write="master.item.save" style="width:auto">💾 حفظ الصنف</button>
+                            <button type="button" class="btn" id="mstItemCancel" style="display:none;background:#B91C1C" onclick="mstReset('items')">إلغاء التعديل</button>
+                        </div>
+                    </form>
+                </div>
+                <div class="act-row">
+                    <input type="text" id="mstItemSearch" placeholder="بحث باسم الصنف أو المورد أو الباركود..." oninput="mstFilter('items')" style="max-width:300px" />
+                    <button type="button" class="btn" data-lic="Import_Excel" onclick="mstTemplate('items')">📋 تحميل قالب استيراد</button>
+                    <button type="button" class="btn" data-lic="Import_Excel" data-write="master.import" onclick="mstImport('item')">📥 استيراد Excel</button>
+                    <button type="button" class="btn" data-lic="Export_Excel" onclick="mstExport('item')">📤 تصدير Excel</button>
+                </div>
+                <div class="tbl-wrap"><table>
+                    <thead><tr><th>الكود</th><th>اسم الصنف</th><th>المورد</th><th>الوحدة</th><th>السعر الافتراضي</th><th>سعر التكلفة</th><th>الباركود</th><th>إجراء</th></tr></thead>
+                    <tbody id="mstItemBody">
+                    ${M_ITEMS.map(x => `<tr data-id="${x.id}" data-search="${esc((x.name + ' ' + x.code + ' ' + x.supplier + ' ' + x.barcode).toLowerCase())}">
+                        <td>${esc(x.code)}</td>
+                        <td><b>${esc(x.name)}</b></td>
+                        <td>${esc(x.supplier)}</td>
+                        <td>${esc(x.unit)}</td>
+                        <td>${fm(x.defaultPrice)} ج</td>
+                        <td>${fm(x.defaultCostPrice)} ج</td>
+                        <td dir="ltr">${esc(x.barcode)}</td>
+                        <td><button type="button" class="mini-btn" onclick="mstFill('items', ${x.id})">✏️</button></td>
+                    </tr>`).join('')}
+                    </tbody>
+                </table></div>
+            </div>
+
+            <!-- ================= درجات الفرز والصناديق ================= -->
+            <div id="msub-gc" class="msub" style="display:none">
+                <div class="note">درجات الفرز وأنواع الصناديق بتتقرأ من الكمبيوتر مباشرة (مش في لقطة السحابة). لو الكمبيوتر مقفول، الجدولين فاضيين لحد ما يفتح.</div>
+                <div class="act-row"><button type="button" class="btn" style="background:#5A0817" onclick="mstLoadGradesCrates()">🔄 تحديث من الكمبيوتر</button></div>
+                <div class="grid-2">
+                    <div>
+                        <h4 style="color:#5A0817">🏷️ مسميات درجات الفرز المخصصة</h4>
+                        <form onsubmit="mstAddGrade(event)" class="act-row">
+                            <input type="text" name="name" placeholder="اسم الدرجة" required style="max-width:220px" />
+                            <button type="submit" class="btn" data-lic="Grades_Add" data-write="master.grade.add">➕ إضافة درجة</button>
+                        </form>
+                        <div class="tbl-wrap"><table>
+                            <thead><tr><th>اسم الدرجة</th><th>حذف</th></tr></thead>
+                            <tbody id="mstGradeBody"><tr><td colspan="2" class="note">اضغط «تحديث من الكمبيوتر».</td></tr></tbody>
+                        </table></div>
+                    </div>
+                    <div>
+                        <h4 style="color:#5A0817">📦 أنواع الصناديق والأوعية ورهن التأمين</h4>
+                        <form onsubmit="mstSaveCrate(event)" class="act-row">
+                            <input type="text" name="name" placeholder="نوع الصندوق" required style="max-width:150px" />
+                            <input type="number" step="0.01" name="tareWeight" placeholder="وزن الفارغ" style="max-width:110px" />
+                            <input type="number" step="0.01" name="defaultPrice" placeholder="سعر الرهن" style="max-width:110px" />
+                            <button type="submit" class="btn" data-lic="CrateTypes_Update" data-write="master.crate.save">💾 حفظ</button>
+                        </form>
+                        <div class="tbl-wrap"><table>
+                            <thead><tr><th>نوع الصندوق</th><th>وزن الفارغ (كجم)</th><th>سعر رهن التأمين</th><th>حذف</th></tr></thead>
+                            <tbody id="mstCrateBody"><tr><td colspan="4" class="note">اضغط «تحديث من الكمبيوتر».</td></tr></tbody>
+                        </table></div>
+                    </div>
+                </div>
+            </div>
         </div>
 
         <!-- كشف الحساب = شاشة واحدة: الكشف الرسمي من الكمبيوتر أولاً (نفس أعمدة
@@ -5360,6 +5880,45 @@ td { white-space: nowrap; }
 
         <!-- 15. إعدادات الطابعات والشبكة -->
         <div id="tab-printer" class="tab-content">
+            <div class="pg-head"><h3>🖨️ الطباعة والتصدير</h3></div>
+
+            <!-- مركز الطباعة والتصدير: نفس مستندات الكمبيوتر اللي ليها زر طباعة/تصدير،
+                 بنفس الفترة، ومقاس الورق من إعدادات الطابعة تحت. الطباعة والتصدير قراءة،
+                 فمربوطين بترخيص Print_Docs و Export_Excel مش ببوابة الكتابة. -->
+            <div class="form-card">
+                <h3 style="margin-top:0;color:#5A0817;">📄 المستند والفترة</h3>
+                <div class="grid-2">
+                    <div><label>المستند</label>
+                        <select id="pdDoc" onchange="pdRender()">
+                            <option value="sales">سجل المبيعات (اليومية المفصلة)</option>
+                            <option value="collections">سندات ومقبوضات التحصيل</option>
+                            <option value="expenses">المصروفات</option>
+                            <option value="pending">الفواتير الآجلة والذمم</option>
+                            <option value="stock">بضاعة الأرضية والسيارات المفتوحة</option>
+                        </select>
+                    </div>
+                    <div><label>مقاس الورق</label>
+                        <select id="pdSize">
+                            <option value="A4">A4 ورقة كاملة</option>
+                            <option value="A5">A5 نصف ورقة</option>
+                            <option value="80mm">حراري 80mm</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="grid-2">
+                    <div><label>من تاريخ</label><input type="date" id="pdFrom" value="${esc(logicalDay)}" onchange="pdRender()" /></div>
+                    <div><label>إلى تاريخ</label><input type="date" id="pdTo" value="${esc(logicalDay)}" onchange="pdRender()" /></div>
+                </div>
+                <div class="act-row">
+                    <button type="button" class="btn" style="background:#5A0817" data-lic="Print_Docs" onclick="pdPrint()">🖨️ طباعة</button>
+                    <button type="button" class="btn" style="background:#2A040B" data-lic="Print_Docs" onclick="pdPrint()">📄 طباعة / حفظ PDF</button>
+                    <button type="button" class="btn" style="background:#0D7857" data-lic="Export_Excel" onclick="pdExport()">📊 تصدير Excel (CSV)</button>
+                    <span class="note" id="pdCount" style="align-self:center"></span>
+                </div>
+                <p class="note" style="margin:8px 0 0">الطباعة من المتصفح (اختر الطابعة أو «حفظ كـ PDF»)، ومقاس الورق بيتطبّق على المستند. تصدير Excel بينزل CSV بيفتح في Excel بنفس الأعمدة.</p>
+            </div>
+            <div id="pdArea" style="margin:8px 0 14px"></div>
+
             <div class="form-card">
                 <h3 style="margin-top:0;color:#5A0817;">🖨️ إعدادات الطابعات والشبكة (Mobile &amp; Thermal Printing)</h3>
                 <label>مقاس الطباعة الافتراضي على الهاتف والمتصفح</label>
@@ -5389,12 +5948,47 @@ td { white-space: nowrap; }
     const HAS_SESSION = ${webSess ? 'true' : 'false'};
     const AGENCY_NAME = ${jsonS(String(data.agency_name || ''))};
     const TODAY_C = ${jsonS(todayC)};
+    // أعلام بوابة الكتابة (lib/write-gate.js): كل زر كتابة بيقرأ علمه من هنا، والمقفول
+    // بيفضل ظاهر باهت وعليه 🔒 ورسالة «هتبقى متاحة في التحديثات الجاية» — من غير إعادة بناء.
+    const WRITE_FLAGS = ${jsonS(writeGate.flags())};
+    const WRITE_LOCKED_MSG = ${jsonS(writeGate.LOCKED_MESSAGE)};
+
+    function writeOpen(op) { return WRITE_FLAGS[String(op || '')] === true; }
+
+    function applyWriteGate() {
+        Array.prototype.forEach.call(document.querySelectorAll('[data-write]'), function (b) {
+            var op = b.getAttribute('data-write');
+            if (!op) return;
+            if (writeOpen(op)) {
+                if (b.getAttribute('data-write-locked') === '1') {
+                    b.disabled = false;
+                    b.classList.remove('write-locked');
+                    b.style.opacity = '';
+                    b.removeAttribute('data-write-locked');
+                    b.title = '';
+                }
+                return;
+            }
+            if (b.getAttribute('data-write-locked') === '1') return;
+            b.setAttribute('data-write-locked', '1');
+            b.classList.add('write-locked');
+            b.style.opacity = '.45';
+            b.title = WRITE_LOCKED_MSG;
+            b.addEventListener('click', function (ev) {
+                ev.preventDefault();
+                toast(WRITE_LOCKED_MSG, false);
+            }, true);
+        });
+    }
     const SALES = ${jsonS(C_SALES)};
     const COLS = ${jsonS(C_COLS)};
     const EXPS = ${jsonS(C_EXP)};
     const PURS = ${jsonS(C_PUR)};
     const LOADS = ${jsonS(C_LOADS)};
     const CUSTS = ${jsonS(C_CUST)};
+    const M_CUST = ${jsonS(M_CUST)};
+    const M_SUPP = ${jsonS(M_SUPP)};
+    const M_ITEMS = ${jsonS(M_ITEMS)};
     const PENDING = ${jsonS(PENDING_LIST)};
     // بضاعة الأرضية للعميل: «متاح: n» جنب الصنف زي شاشة الديسكتوب
     const STOCK = ${jsonS(floorStock.map(f => ({ item: f.Item || f.item || '', vehicle: f.Vehicle || f.vehicle || '', supplier: f.Supplier || f.supplier || '', qty: toN(f.QtyRemaining ?? f.qtyRemaining), weight: toN(f.WeightRemaining ?? f.weightRemaining) })))};
@@ -5428,7 +6022,9 @@ td { white-space: nowrap; }
         'tab-settle': [['تعديل سعر التصفية', 'Edit_Settlement_Price'], ['تسجيل هالك', 'Loads_AddWastage']],
         'tab-crate': [['تسليم صندوق', 'Crates_Add'], ['تعديل حركة', 'Crates_Edit'], ['حذف حركة', 'Crates_Delete']],
         'tab-bank': [['إدارة الحسابات', 'Banking_AccountsManage'], ['إدارة الشيكات', 'Checks_Manage']],
-        'tab-master': [['إضافة عميل', 'MasterData'], ['تعديل بيانات عميل', 'Master_Customers_Edit'], ['إضافة مورد', 'Suppliers_Add'], ['تعديل مورد', 'Suppliers_Update'], ['تعديل بيانات مورد', 'Master_Suppliers_Edit'], ['حذف مورد', 'Suppliers_Delete'], ['إضافة صنف', 'Items_Add'], ['تعديل صنف', 'Items_Update'], ['حذف صنف', 'Items_Delete'], ['إضافة درجة', 'Grades_Add'], ['حذف درجة', 'Grades_Delete'], ['إضافة نوع صندوق', 'CrateTypes_Add'], ['تعديل نوع صندوق', 'CrateTypes_Update'], ['حذف نوع صندوق', 'CrateTypes_Delete'], ['حذف من البيانات الأساسية', 'MasterData_Delete'], ['استيراد من Excel', 'Import_Excel'], ['إدارة المستخدمين', 'Settings_Users']],
+        // البيانات الأساسية بقت شاشة كاملة بأزرارها الحقيقية، وكل زر منها متقفّل بمفتاحه (data-lic).
+        // اللي فاضل هنا هو اللي لسه مالوش تنفيذ على الويب.
+        'tab-master': [['إدارة المستخدمين', 'Settings_Users']],
         'tab-statement': [['طباعة المستندات', 'Print_Docs'], ['تصدير Excel', 'Export_Excel']],
         'tab-overdue': [['تعديل سقف الائتمان', 'Overdue'], ['طباعة المستندات', 'Print_Docs']],
         'tab-shift': [['فتح وردية', 'Shift_OpenClose'], ['تقفيل وردية', 'Shift_OpenClose']],
@@ -5447,9 +6043,36 @@ td { white-space: nowrap; }
         'tab-log': [['تصدير Excel', 'Export_Excel']]
     };
 
+    // مفاتيح الترخيص المقفولة للتاجر ده — نفس حساب السيرفر اللي بيرفض الأمر بعدين.
+    var DENIED_KEYS = ${JSON.stringify(deniedActionKeys)};
+
+    // أزرار الشاشات اللي ليها مفتاح ترخيص (data-lic): المقفول يفضل ظاهر باهت وعليه 🔒،
+    // والضغط عليه بيقول رسالة الترقية بالحرف — نفس سلوك الكمبيوتر والموبايل.
+    function applyLicenceToButtons() {
+        Array.prototype.forEach.call(document.querySelectorAll('[data-lic]'), function (b) {
+            var key = b.getAttribute('data-lic');
+            if (!key) return;
+            if (DENIED_KEYS.indexOf(key) === -1) {
+                if (b.getAttribute('data-lic-on') === '1') {
+                    b.classList.remove('lic-locked');
+                    b.style.opacity = '';
+                    b.removeAttribute('data-lic-on');
+                }
+                return;
+            }
+            if (b.getAttribute('data-lic-on') === '1') return;
+            b.setAttribute('data-lic-on', '1');
+            b.classList.add('lic-locked');
+            b.style.opacity = '.45';
+            b.title = '«' + b.textContent.replace('🔒', '').trim() + '» مش ضمن اتفاق الترخيص الحالي — يرجى التواصل مع المطور للترقية';
+            var label = b.textContent.replace('🔒', '').trim();
+            b.onclick = function (ev) { ev.preventDefault(); licenceNotice(label); };
+        });
+    }
+
     function renderLockedActions() {
         // بنود الترخيص المقفولة للتاجر ده — نفس حساب السيرفر اللي بيرفض الأمر بعدين.
-        var deniedLicenceKeys = ${JSON.stringify(deniedActionKeys)};
+        var deniedLicenceKeys = DENIED_KEYS;
         // نفس نص الرسالتين اللي تحت في الملف؛ هنا بنحتاجهم وقت بناء الأزرار (قبل تعريفهم).
         var upgradeMsg = 'يرجى التواصل مع المطور للترقية';
         var readOnlyMsg = 'هتبقى متاحة في التحديثات الجاية';
@@ -5491,6 +6114,8 @@ td { white-space: nowrap; }
 
     syncScreenState();
     renderLockedActions();
+    applyLicenceToButtons();
+    applyWriteGate();
     // سجل المبيعات بيتبني في المتصفح من صفوف المزامنة بنفس أعمدة الديسكتوب
     try { renderSalesRegister(); } catch (e) { /* الشاشة لسه مخفية */ }
     // ملاحظة الدخول للعرض فقط: الدخول بيعيد تحميل الصفحة، فالملاحظة بتتنقل عبر sessionStorage.
@@ -6386,8 +7011,34 @@ function switchTab(tabId) {
         else if (kind === 'collections') { cols = ['رقم السند', 'التاريخ', 'العميل', 'المبلغ']; cells = function (r) { return [esc(r.receiptNo || ''), esc(String(r.date || '').slice(0, 10)), esc(r.customer || ''), lpNum(r.amount)]; }; }
         else if (kind === 'expenses') { cols = ['التاريخ', 'البند', 'البيان', 'المبلغ']; cells = function (r) { return [esc(String(r.date || '').slice(0, 10)), esc(r.category || ''), esc(r.description || ''), lpNum(r.amount)]; }; }
         else { cols = ['رقم الفاتورة', 'التاريخ', 'العميل', 'الصنف', 'الكمية', 'القيمة']; cells = function (r) { return [esc(r.invoiceNo || ''), esc(String(r.date || '').slice(0, 10)), esc(r.customer || ''), esc(r.item || ''), lpNum(r.qty), lpNum(r.value)]; }; }
-        if (body) body.innerHTML = simpleTable(cols, rows.map(cells));
-        if (st) { st.style.color = '#080'; st.textContent = rows.length + ' صف من أرشيف الكمبيوتر.'; }
+        // كل صف بياخد زر استرجاع مربوط بأمره (archive.restoreInvoice / restoreLoad / restoreCollection / restoreExpense)
+        var restoreCol = cols.concat(['استرجاع']);
+        var restoreCells = rows.map(function (r, i) {
+            var base = cells(r);
+            var arg = kind === 'invoices' ? ("'" + String(r.invoiceNo || '').replace(/'/g, '') + "'") : (Number(r.id || r.Id || 0));
+            var btn = '<button type="button" class="mini-btn" data-write="archive.restore" onclick="arRestore(\\'' + kind + '\\',' + arg + ')">↩️ استرجاع</button>';
+            return base.concat([btn]);
+        });
+        if (body) body.innerHTML = simpleTable(restoreCol, restoreCells);
+        applyWriteGate();
+        if (st) { st.style.color = '#080'; st.textContent = rows.length + ' صف من أرشيف الكمبيوتر — الاسترجاع بيتنفّذ على الكمبيوتر.'; }
+    }
+
+    // استرجاع صف من الأرشيف: أمر الكمبيوتر حسب النوع، والرسالة بتتعرض زي ما هي.
+    async function arRestore(kind, arg) {
+        if (!confirm('استرجاع الصف المحدد من الأرشيف؟ الاسترجاع بيتنفّذ على الكمبيوتر.')) return;
+        var data = { kind: kind };
+        if (kind === 'invoices') data.invoiceNo = String(arg); else data.id = Number(arg) || 0;
+        var ok = await sendAction('ARCHIVE_RESTORE', data);
+        if (ok) loadArchive();
+    }
+
+    async function arRunArchive() {
+        if (!writeOpen('backup.runArchive')) { toast(WRITE_LOCKED_MSG, false); return; }
+        var days = Number((document.getElementById('arDays') || {}).value) || 0;
+        if (!confirm('ترحيل كل ما هو أقدم من ' + days + ' يوم إلى الأرشيف؟')) return;
+        var ok = await sendAction('ARCHIVE_RUN', { days: days });
+        if (ok) loadArchive();
     }
 
     async function loadEta() {
@@ -6447,6 +7098,24 @@ function switchTab(tabId) {
         if (st) { st.style.color = '#080'; st.textContent = 'القوايم من حساب الكمبيوتر الرسمي للفترة ' + from + ' إلى ' + to + '.'; }
     }
 
+    // استرجاع صف محذوف: أمر deleted.restore بالمعرّف بس، ورسالة الكمبيوتر بتتعرض زي ما هي.
+    async function dlRestore(id) {
+        if (!id) { toast('الصف مش محدد', false); return; }
+        if (!confirm('استرجاع الصف المحذوف رقم ' + id + '؟ الاسترجاع بيتنفّذ على الكمبيوتر.')) return;
+        var resp = await postAction({ agency_key: AGENCY_KEY, action_type: 'DELETED_RESTORE', user_name: (currentUser || {}).full_name || '', data: { id: id }, client_id: 'WEB-DLR-' + id + '-' + uid(), token: (currentUser || {}).token || '' });
+        var j = resp && resp.json;
+        if (!resp || resp.netErr) { toast('تعذّر الوصول للسيرفر', false); return; }
+        if (!j || j.success !== true) { toast((j && j.message) || 'الاسترجاع لم يُنفَّذ', false); return; }
+        var done = j.results && j.results.length ? j.results[0] : null;
+        if (!done && j.op_id && typeof waitForResult === 'function') done = await waitForResult(j.op_id);
+        var payload = null;
+        try { payload = done && done.data ? (typeof done.data === 'string' ? JSON.parse(done.data) : done.data) : null; } catch (e) { payload = null; }
+        var ok = payload && payload.ok === true;
+        var msg = (payload && payload.message) || (done && done.message) || 'تم إرسال أمر الاسترجاع للكمبيوتر.';
+        toast(msg, ok || (done && done.status === 'done'));
+        if (ok) loadDeleted();
+    }
+
     async function loadDeleted() {
         var sel = document.getElementById('dlTable');
         var table = sel ? sel.value : '';
@@ -6460,13 +7129,20 @@ function switchTab(tabId) {
             d.tables.forEach(function (t) { var o = document.createElement('option'); o.value = t; o.textContent = t; sel.appendChild(o); });
         }
         if (!rows.length) { if (st) { st.style.color = '#666'; st.textContent = 'مفيش صفوف محذوفة في السجل.'; } return; }
-        var html = '<div class="tbl-wrap"><table style="min-width:760px"><thead><tr><th>الجدول</th><th>رقم الصف</th><th>حذفه</th><th>الوقت</th><th>السبب</th><th>معاينة</th></tr></thead><tbody>';
+        // نفس عمود الاسترجاع على الكمبيوتر: الصفوف اللي مش بيانات أساسية (canRestore = false)
+        // بتفضل ظاهرة بزرار مقفول ومعاها سبب الكمبيوتر، والاسترجاع نفسه أمر deleted.restore.
+        var html = '<div class="tbl-wrap"><table style="min-width:860px"><thead><tr><th>الجدول</th><th>رقم الصف</th><th>حذفه</th><th>الوقت</th><th>السبب</th><th>معاينة</th><th>استرجاع</th></tr></thead><tbody>';
         rows.forEach(function (r) {
-            html += '<tr><td>' + esc(r.table || '') + '</td><td>' + esc(String(r.recordId || '')) + '</td><td>' + esc(r.deletedBy || '') + '</td><td><span dir="ltr">' + esc(String(r.deletedAt || '').slice(0, 19).replace('T', ' ')) + '</span></td><td>' + esc(r.reason || '') + '</td><td style="font-size:12px;color:#555">' + esc(String(r.preview || '').slice(0, 120)) + '</td></tr>';
+            var can = r.canRestore === true;
+            var btn = can
+                ? '<button type="button" class="mini-btn" data-write="deleted.restore" onclick="dlRestore(' + Number(r.id || 0) + ')">↩️ استرجاع</button>'
+                : '<button type="button" class="mini-btn" disabled title="الاسترجاع متاح للبيانات الأساسية فقط (عملاء، موردين، أصناف، موظفين، بنوك، موازين) — الجدول ده محتاج قرار صاحب المحل من الكمبيوتر" style="opacity:.45">🔒 استرجاع</button>';
+            html += '<tr><td>' + esc(r.table || '') + '</td><td>' + esc(String(r.recordId || '')) + '</td><td>' + esc(r.deletedBy || '') + '</td><td><span dir="ltr">' + esc(String(r.deletedAt || '').slice(0, 19).replace('T', ' ')) + '</span></td><td>' + esc(r.reason || '') + '</td><td style="font-size:12px;color:#555">' + esc(String(r.preview || '').slice(0, 120)) + '</td><td style="white-space:nowrap">' + btn + '</td></tr>';
         });
         html += '</tbody></table></div>';
         if (body) body.innerHTML = html;
-        if (st) { st.style.color = '#080'; st.textContent = rows.length + ' صف محذوف — الاسترجاع من الكمبيوتر.'; }
+        applyWriteGate();
+        if (st) { st.style.color = '#080'; st.textContent = rows.length + ' صف محذوف — الاسترجاع متاح للبيانات الأساسية بس (بيتنفّذ على الكمبيوتر).'; }
     }
 
     async function loadLoadProfit() {
@@ -7674,6 +8350,605 @@ function renderStatement() {
     }
 
     // ===== إضافة عميل / مورد =====
+    // ===== مركز الطباعة والتصدير =====
+    var PD_SPECS = {
+        sales: {
+            title: 'سجل المبيعات',
+            heads: ['رقم الفاتورة', 'التاريخ', 'العميل', 'الصنف', 'المورد', 'الفرز', 'العدد', 'الوزن', 'السعر', 'الإجمالي', 'المدفوع', 'المتبقي (آجل)', 'طريقة الدفع', 'المحاسب'],
+            rows: function (from, to) {
+                return SALES.filter(function (x) { return (!from || x.d >= from) && (!to || x.d <= to); }).map(function (x) {
+                    return [x.n, x.d, x.c, x.i, x.su, x.gr, fmt0(x.q), (Number(x.w) || 0).toFixed(1), fmt(x.pr), fmt(x.v), fmt(x.p), fmt(x.r), x.pm, x.by];
+                });
+            }
+        },
+        collections: {
+            title: 'سندات التحصيل',
+            heads: ['رقم السند', 'التاريخ', 'العميل', 'المبلغ المحصل', 'طريقة الدفع'],
+            rows: function (from, to) {
+                return COLS.filter(function (x) { return (!from || x.d >= from) && (!to || x.d <= to); }).map(function (x) {
+                    return [x.n, x.d, x.c, fmt(x.a), x.m];
+                });
+            }
+        },
+        expenses: {
+            title: 'المصروفات',
+            heads: ['التاريخ', 'المبلغ'],
+            rows: function (from, to) {
+                return EXPS.filter(function (x) { return (!from || x.d >= from) && (!to || x.d <= to); }).map(function (x) {
+                    return [x.d, fmt(x.a)];
+                });
+            }
+        },
+        pending: {
+            title: 'الفواتير الآجلة',
+            heads: ['الفاتورة', 'التاريخ', 'العميل', 'المتبقي'],
+            rows: function () {
+                return PENDING.map(function (p) { return [p.invoiceNo, p.date, p.customer, fmt(p.remaining)]; });
+            }
+        },
+        stock: {
+            title: 'بضاعة الأرضية',
+            heads: ['الصنف', 'السيارة', 'المورد', 'باقي عدد', 'باقي وزن'],
+            rows: function () {
+                return STOCK.map(function (s) { return [s.item, s.vehicle, s.supplier, fmt0(s.qty), (Number(s.weight) || 0).toFixed(1)]; });
+            }
+        }
+    };
+
+    function pdRender() {
+        var kind = (document.getElementById('pdDoc') || {}).value || 'sales';
+        var from = (document.getElementById('pdFrom') || {}).value || '';
+        var to = (document.getElementById('pdTo') || {}).value || '';
+        var spec = PD_SPECS[kind];
+        var area = document.getElementById('pdArea');
+        if (!spec || !area) return;
+        var rows = spec.rows(from, to);
+        var html = '<div class="tbl-wrap"><table id="pdTable" style="min-width:' + (spec.heads.length > 6 ? '860px' : '520px') + '">'
+            + '<thead><tr>' + spec.heads.map(function (h) { return '<th>' + esc(h) + '</th>'; }).join('') + '</tr></thead><tbody>'
+            + rows.map(function (r) { return '<tr>' + r.map(function (v) { return '<td>' + esc(v == null ? '' : v) + '</td>'; }).join('') + '</tr>'; }).join('')
+            + '</tbody></table></div>';
+        if (!rows.length) html = '<div class="empty">مفيش صفوف في الفترة المحددة.</div>';
+        area.innerHTML = html;
+        var cnt = document.getElementById('pdCount');
+        if (cnt) cnt.textContent = rows.length + ' صف — ' + spec.title;
+    }
+
+    function pdPrint() {
+        var kind = (document.getElementById('pdDoc') || {}).value || 'sales';
+        var spec = PD_SPECS[kind];
+        var table = document.getElementById('pdTable');
+        if (!spec || !table) { toast('مفيش مستند معروض', false); return; }
+        var size = (document.getElementById('pdSize') || {}).value || 'A4';
+        // openPrint بتاخد مقاس الورق بكودها (A4/A5/A4L). الرول الحراري 80mm مالوش مقاس ورقة
+        // في المتصفح، فبيتطبع A5 مع تنبيه إن الإيصال الحراري ليه زرّه في إعدادات الطابعة.
+        if (size === '80mm') toast('المستند الكامل بيتطبع A5؛ الإيصال الحراري 80mm من زر «تجربة الطباعة» في إعدادات الطابعة.', true);
+        openPrint(spec.title, table.outerHTML, size === 'A5' || size === '80mm' ? 'A5' : 'A4');
+    }
+
+    function pdExport() {
+        var kind = (document.getElementById('pdDoc') || {}).value || 'sales';
+        var spec = PD_SPECS[kind];
+        if (!spec || !document.getElementById('pdTable')) { toast('مفيش مستند معروض', false); return; }
+        exportTableCsv('pdTable', spec.title);
+    }
+
+    // ===== المستخدمون والصلاحيات: نفس أعمدة UsersWindow =====
+    var USERS = [];
+    function userSay(msg, ok) {
+        var el = document.getElementById('usersState');
+        if (!el) return;
+        el.style.color = ok === false ? '#B91C1C' : '#0D7857';
+        el.textContent = msg;
+    }
+
+    async function usersLoad() {
+        userSay('بيتم قراءة المستخدمين من الكمبيوتر…');
+        var body = document.getElementById('usersBody');
+        if (body) body.innerHTML = '';
+        var d = await mstQuery('USERS_LIST', {});
+        if (!Array.isArray(d)) { userSay('مش قادر أقرأ المستخدمين من الكمبيوتر (شاشة المستخدمين للمدير العام بس).', false); return; }
+        USERS = d;
+        var html = '<div class="tbl-wrap"><table style="min-width:820px"><thead><tr><th>الحالة</th><th>اسم الدخول</th><th>الاسم بالكامل</th><th>المسمى الوظيفي</th><th>الدور</th><th>الصلاحيات الممنوحة</th><th>إجراء</th></tr></thead><tbody>';
+        d.forEach(function (u) {
+            var id = Number(u.id || 0);
+            html += '<tr>'
+                + '<td>' + (u.isActive ? '🟢 نشط' : '⚪ موقوف') + '</td>'
+                + '<td><b>' + esc(u.username || '') + '</b></td>'
+                + '<td>' + esc(u.fullName || '') + '</td>'
+                + '<td>' + esc(u.jobTitle || '') + '</td>'
+                + '<td>' + (String(u.role || '') === 'admin' ? '👑 مدير عام' : 'محاسب') + '</td>'
+                + '<td style="font-size:11.5px;max-width:280px">' + esc(String(u.permissions || '') === 'ALL' ? 'كل الصلاحيات' : String(u.permissions || '—')) + '</td>'
+                + '<td style="white-space:nowrap">'
+                + '<button type="button" class="mini-btn" onclick="userFill(' + id + ')">✏️</button> '
+                + '<button type="button" class="mini-btn" data-write="user.setActive" onclick="userToggle(' + id + ',' + (u.isActive ? 'false' : 'true') + ')">' + (u.isActive ? '⏸️' : '▶️') + '</button> '
+                + '<button type="button" class="mini-btn red" data-write="user.delete" onclick="userDelete(' + id + ')">🗑️</button>'
+                + '</td></tr>';
+        });
+        html += '</tbody></table></div>';
+        if (body) body.innerHTML = html;
+        applyWriteGate();
+        userSay(d.length + ' مستخدم — التعديل بيتنفّذ على الكمبيوتر.', true);
+    }
+
+    function userFill(id) {
+        var u = USERS.filter(function (x) { return Number(x.id) === id; })[0];
+        if (!u) return;
+        var f = document.querySelector('#tab-settings form');
+        if (!f) return;
+        f.id.value = u.id; f.username.value = u.username || ''; f.fullName.value = u.fullName || '';
+        f.jobTitle.value = u.jobTitle || ''; f.role.value = String(u.role || '') === 'admin' ? 'admin' : 'محاسب';
+        f.isActive.checked = !!u.isActive; f.password.value = '';
+        document.getElementById('userFormTitle').textContent = '✏️ تعديل المستخدم: ' + (u.fullName || u.username);
+        document.getElementById('userCancel').style.display = 'inline-block';
+    }
+
+    function userReset() {
+        var f = document.querySelector('#tab-settings form');
+        if (!f) return;
+        f.reset(); f.id.value = '0';
+        document.getElementById('userFormTitle').textContent = '➕ مستخدم جديد';
+        document.getElementById('userCancel').style.display = 'none';
+    }
+
+    async function userSave(e) {
+        e.preventDefault();
+        if (!writeOpen('user.save')) { toast(WRITE_LOCKED_MSG, false); return; }
+        var f = e.target;
+        var ok = await sendAction('USER_SAVE', {
+            id: Number(f.id.value) || 0,
+            username: f.username.value.trim(),
+            fullName: f.fullName.value.trim(),
+            password: f.password.value,
+            jobTitle: f.jobTitle.value.trim(),
+            role: f.role.value,
+            isActive: f.isActive.checked,
+        });
+        if (ok) { userReset(); usersLoad(); }
+    }
+
+    async function userToggle(id, active) {
+        if (!writeOpen('user.setActive')) { toast(WRITE_LOCKED_MSG, false); return; }
+        var ok = await sendAction('USER_SET_ACTIVE', { id: id, isActive: active });
+        if (ok) usersLoad();
+    }
+
+    async function userDelete(id) {
+        if (!writeOpen('user.delete')) { toast(WRITE_LOCKED_MSG, false); return; }
+        var pw = prompt('كلمة سر الحذف (نفس كلمة سر الكمبيوتر):');
+        if (!pw) { toast('كلمة سر الحذف مطلوبة', false); return; }
+        if (!confirm('حذف المستخدم ده؟')) return;
+        var ok = await sendAction('USER_DELETE', { id: id, deletePassword: pw });
+        if (ok) usersLoad();
+    }
+
+    // ===== الإقفال: اليومية والشهر والسنة (نفس أوامر الكمبيوتر) =====
+    async function fiscalLoadYears() {
+        var d = await mstQuery('FISCAL_YEARS', {});
+        var years = (d && Array.isArray(d.years)) ? d.years : [];
+        if (!years.length) {
+            var now = new Date().getFullYear();
+            years = [now, now - 1, now - 2];
+        }
+        ['fcMonthYear', 'fcYear'].forEach(function (id) {
+            var el = document.getElementById(id);
+            if (!el) return;
+            el.innerHTML = years.map(function (y) { return '<option value="' + y + '">' + y + '</option>'; }).join('');
+        });
+        var m = document.getElementById('fcMonth');
+        if (m && d && d.lastMonth) m.value = String(d.lastMonth);
+    }
+
+    async function fiscalDayClose() {
+        if (!writeOpen('day.close')) { toast(WRITE_LOCKED_MSG, false); return; }
+        if (!confirm('تجميد وإنهاء اليومية وبدء يومية جديدة؟')) return;
+        await sendAction('DAY_CLOSE', {});
+    }
+
+    async function fiscalDayReopen() {
+        if (!writeOpen('day.reopen')) { toast(WRITE_LOCKED_MSG, false); return; }
+        var d = (document.getElementById('fcReopenDate') || {}).value || '';
+        if (!d) { toast('اختار التاريخ', false); return; }
+        if (!confirm('إلغاء تجميد يومية ' + d + '؟')) return;
+        await sendAction('DAY_REOPEN', { date: d });
+    }
+
+    async function fiscalCloseMonth() {
+        if (!writeOpen('fiscal.closeMonth')) { toast(WRITE_LOCKED_MSG, false); return; }
+        var y = Number((document.getElementById('fcMonthYear') || {}).value) || 0;
+        var m = Number((document.getElementById('fcMonth') || {}).value) || 0;
+        if (!y || !m) { toast('اختار السنة والشهر', false); return; }
+        if (!confirm('اعتماد وإقفال شهر ' + m + '/' + y + ' وتجميد أيامه؟')) return;
+        await sendAction('FISCAL_CLOSE_MONTH', { year: y, month: m });
+    }
+
+    async function fiscalCloseYear() {
+        if (!writeOpen('fiscal.closeYear')) { toast(WRITE_LOCKED_MSG, false); return; }
+        var y = Number((document.getElementById('fcYear') || {}).value) || 0;
+        if (!y) { toast('اختار السنة', false); return; }
+        var rollover = !!((document.getElementById('fcRollover') || {}).checked);
+        var opening = !!((document.getElementById('fcGenerateOpening') || {}).checked);
+        var noBackup = !!((document.getElementById('fcNoBackup') || {}).checked);
+        if (!confirm('تنفيذ الإقفال السنوي لسنة ' + y + '؟\\nترحيل الأرصدة: ' + (rollover ? 'نعم' : 'لا') + '\\nتوليد الأرصدة الافتتاحية: ' + (opening ? 'نعم' : 'لا'))) return;
+        await sendAction('FISCAL_CLOSE_YEAR', { year: y, rolloverBalances: rollover, generateOpening: opening, continueWithoutBackup: noBackup });
+    }
+
+    async function fiscalReopen() {
+        if (!writeOpen('fiscal.reopen')) { toast(WRITE_LOCKED_MSG, false); return; }
+        var id = Number((document.getElementById('fcReopenId') || {}).value) || 0;
+        if (!id) { toast('اكتب رقم فترة الإقفال', false); return; }
+        if (!confirm('فك إقفال الفترة رقم ' + id + '؟')) return;
+        await sendAction('FISCAL_REOPEN', { recordId: id });
+    }
+
+    // ===== حركة الدرج: نفس أمر الكمبيوتر cash.inject =====
+    async function cashInjectSubmit(e) {
+        e.preventDefault();
+        if (!writeOpen('cash.inject')) { toast(WRITE_LOCKED_MSG, false); return; }
+        var f = e.target;
+        var amount = parseFloat(f.amount.value) || 0;
+        if (!(amount > 0)) { toast('اكتب مبلغ أكبر من صفر', false); return; }
+        if (!confirm((f.type.value === 'حقن' ? 'حقن ' : 'سحب ') + fmt(amount) + ' ج من/إلى الدرج؟')) return;
+        var ok = await sendAction('CASH_INJECT', { type: f.type.value, amount: amount, reason: f.reason.value.trim(), date: f.date.value });
+        if (ok) { f.reset(); toast('اتسجلت الحركة على الكمبيوتر — اضغط تحديث الصفحة لعرضها', true); }
+    }
+
+    // ===== سيارات الأمانة (VehicleSupplyWindow): حذف وتصفية =====
+    function vehNotOnWeb(label) {
+        toast('«' + label + '» بتتعمل من شاشة الكمبيوتر «ساحة توريد وتصفية السيارات» — الويب بيعرض السيارة وتصفّيها وحذفها بس.', false);
+    }
+
+    async function vehDelete(loadKey) {
+        if (!writeOpen('vehicle.delete')) { toast(WRITE_LOCKED_MSG, false); return; }
+        if (!confirm('حذف السيارة [' + loadKey + '] نهائياً؟ الحذف بيتنفّذ على الكمبيوتر.')) return;
+        var ok = await sendAction('VEHICLE_DELETE', { loadKey: loadKey });
+        if (ok) toast('اتنفّذ الحذف على الكمبيوتر — اضغط تحديث القائمة', true);
+    }
+
+    function vehSettle(supplier, vehicle, date) {
+        switchTab('tab-settle');
+        var sel = document.getElementById('settleLoadSelect');
+        if (!sel) return;
+        var want = supplier + ' | ' + vehicle + ' | ' + date;
+        var found = false;
+        for (var i = 0; i < sel.options.length; i++) {
+            if (sel.options[i].value === want) { sel.selectedIndex = i; found = true; break; }
+        }
+        if (!found) { toast('السيارة دي مش في قايمة التصفية', false); return; }
+        if (typeof updateSettlePreview === 'function') updateSettlePreview();
+    }
+
+    // ======================================================================
+    // ===== البيانات الأساسية (MasterDataWindow): كروت العملاء/الموردين/الأصناف =====
+    // كل كتابة بتروح أمر على الكمبيوتر (master.customer.save / master.supplier.save /
+    // master.item.save / master.toggleActive / master.delete / master.import). مفيش حفظ هنا.
+    // ======================================================================
+    function mstSay(msg, ok) {
+        var el = document.getElementById('mstMsg');
+        if (!el) return;
+        el.style.display = 'block';
+        el.style.color = ok === false ? '#B91C1C' : '#0D7857';
+        el.innerHTML = msg;
+        if (ok !== false) toast(msg.replace(/<[^>]*>/g, ''), true);
+    }
+
+    function switchMasterTab(sub) {
+        ['cust', 'supp', 'items', 'gc'].forEach(function (k) {
+            var box = document.getElementById('msub-' + k);
+            if (box) box.style.display = k === sub ? 'block' : 'none';
+        });
+        Array.prototype.forEach.call(document.querySelectorAll('.msub-btn'), function (b) {
+            var on = b.getAttribute('data-msub') === sub;
+            b.classList.toggle('active', on);
+            b.style.background = on ? '#5A0817' : '';
+        });
+        if (sub === 'gc') mstLoadGradesCrates();
+    }
+
+    function mstCrateTotal(form) {
+        var q = Number(form.openingCrates.value) || 0, p = Number(form.openingCratesPrice.value) || 0;
+        var line = document.getElementById('mstCrateTotalLine');
+        if (line) line.textContent = 'إجمالي رهن البرانيك: ' + fmt(q * p) + ' ج';
+    }
+
+    function mstFilter(kind) {
+        var map = { cust: ['mstCustSearch', 'mstCustBody'], supp: ['mstSuppSearch', 'mstSuppBody'], items: ['mstItemSearch', 'mstItemBody'] };
+        var pair = map[kind]; if (!pair) return;
+        var q = (document.getElementById(pair[0]).value || '').trim().toLowerCase();
+        Array.prototype.forEach.call(document.getElementById(pair[1]).querySelectorAll('tr'), function (tr) {
+            var hay = tr.getAttribute('data-search') || '';
+            tr.style.display = !q || hay.indexOf(q) >= 0 ? '' : 'none';
+        });
+    }
+
+    function mstSelectAll(kind, on) {
+        Array.prototype.forEach.call(document.querySelectorAll('.mst-chk-' + kind), function (c) { c.checked = on; });
+    }
+
+    function mstSelected(kind) {
+        return Array.prototype.slice.call(document.querySelectorAll('.mst-chk-' + kind + ':checked')).map(function (c) { return Number(c.value) || 0; }).filter(function (x) { return x > 0; });
+    }
+
+    function mstForm(kind) {
+        var box = document.getElementById('msub-' + kind);
+        return box ? box.querySelector('form') : null;
+    }
+
+    function mstReset(kind) {
+        var f = mstForm(kind); if (!f) return;
+        f.reset();
+        f.id.value = '0';
+        if (f.taxRegistrationNo) { f.taxRegistrationNo.disabled = true; f.taxRegistrationNo.value = ''; }
+        var titles = { cust: '➕ تسجيل عميل جديد', supp: '➕ تسجيل مورد جديد', items: '➕ صنف جديد' };
+        var titleEl = document.getElementById(kind === 'cust' ? 'mstCustTitle' : kind === 'supp' ? 'mstSuppTitle' : 'mstItemTitle');
+        if (titleEl) titleEl.textContent = titles[kind];
+        var cancel = document.getElementById(kind === 'cust' ? 'mstCustCancel' : kind === 'supp' ? 'mstSuppCancel' : 'mstItemCancel');
+        if (cancel) cancel.style.display = 'none';
+        if (kind === 'cust') mstCrateTotal(f);
+    }
+
+    function mstFill(kind, id) {
+        var f = mstForm(kind); if (!f) return;
+        if (kind === 'cust') {
+            var c = M_CUST.filter(function (x) { return x.id === id; })[0]; if (!c) return;
+            f.id.value = c.id; f.name.value = c.name || ''; f.phone.value = c.phone || '';
+            f.nationalId.value = c.nationalId || ''; f.address.value = c.address || '';
+            f.creditLimit.value = c.creditLimit || 0; f.creditDays.value = c.creditDays || 0;
+            f.openingBalance.value = c.openingBalance || 0; f.openingBalanceType.value = c.openingBalanceType || 'عليه (مدين)';
+            f.openingCrates.value = c.openingCrates || 0; f.openingCratesPrice.value = c.openingCratesPrice || 0;
+            f.priceLevelId.value = c.priceLevelId || 0;
+            f.taxRegistered.checked = !!c.taxRegistered; f.taxRegistrationNo.value = c.taxNo || ''; f.taxRegistrationNo.disabled = !c.taxRegistered;
+            f.alsoSupplier.checked = false;
+            document.getElementById('mstCustTitle').textContent = '✏️ تعديل العميل: ' + c.name;
+            document.getElementById('mstCustCancel').style.display = 'inline-block';
+            mstCrateTotal(f);
+        } else if (kind === 'supp') {
+            var s = M_SUPP.filter(function (x) { return x.id === id; })[0]; if (!s) return;
+            f.id.value = s.id; f.name.value = s.name || ''; f.phone.value = s.phone || '';
+            f.address.value = s.address || ''; f.commission.value = s.commission || 0;
+            f.taxRegistered.checked = !!s.taxRegistered; f.taxRegistrationNo.value = s.taxNo || ''; f.taxRegistrationNo.disabled = !s.taxRegistered;
+            f.alsoCustomer.checked = false;
+            document.getElementById('mstSuppTitle').textContent = '✏️ تعديل المورد: ' + s.name;
+            document.getElementById('mstSuppCancel').style.display = 'inline-block';
+        } else {
+            var it = M_ITEMS.filter(function (x) { return x.id === id; })[0]; if (!it) return;
+            f.id.value = it.id; f.name.value = it.name || ''; f.supplier.value = it.supplier || '';
+            f.unit.value = it.unit || 'كجم'; f.defaultPrice.value = it.defaultPrice || 0;
+            f.defaultCostPrice.value = it.defaultCostPrice || 0; f.barcode.value = it.barcode || '';
+            document.getElementById('mstItemTitle').textContent = '✏️ تعديل الصنف: ' + it.name;
+            document.getElementById('mstItemCancel').style.display = 'inline-block';
+        }
+        switchMasterTab(kind);
+        var card = document.getElementById('msub-' + kind).querySelector('.form-card');
+        if (card && card.scrollIntoView) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+
+    function mstEditSelected(kind) {
+        var ids = mstSelected(kind);
+        if (ids.length !== 1) { toast('حدد سجل واحد بس للتعديل', false); return; }
+        mstFill(kind, ids[0]);
+    }
+
+    async function mstSaveCustomer(e) {
+        e.preventDefault();
+        if (!writeOpen('master.customer.save')) { toast(WRITE_LOCKED_MSG, false); return; }
+        var f = e.target;
+        var id = Number(f.id.value) || 0;
+        var data = {
+            id: id,
+            name: f.name.value.trim(),
+            phone: f.phone.value.trim(),
+            nationalId: f.nationalId.value.trim(),
+            address: f.address.value.trim(),
+            creditLimit: parseFloat(f.creditLimit.value) || 0,
+            creditDays: parseInt(f.creditDays.value, 10) || 0,
+            openingBalance: parseFloat(f.openingBalance.value) || 0,
+            openingBalanceType: f.openingBalanceType.value,
+            openingCrates: parseInt(f.openingCrates.value, 10) || 0,
+            openingCratesPrice: parseFloat(f.openingCratesPrice.value) || 0,
+            priceLevelId: parseInt(f.priceLevelId.value, 10) || 0,
+            taxRegistered: f.taxRegistered.checked,
+            taxRegistrationNo: f.taxRegistrationNo.value.trim(),
+            alsoSupplier: f.alsoSupplier.checked,
+        };
+        if (!data.name) { toast('اسم العميل مطلوب', false); return; }
+        var ok = await sendAction('MASTER_CUSTOMER_SAVE', data);
+        if (ok) { mstReset('cust'); mstSay('اتحفظ على الكمبيوتر. الأرقام في الجدول بتتحدّث بعد المزامنة الجاية — <button type="button" class="mini-btn" onclick="location.reload()">🔄 تحديث الصفحة</button>'); }
+    }
+
+    async function mstSaveSupplier(e) {
+        e.preventDefault();
+        if (!writeOpen('master.supplier.save')) { toast(WRITE_LOCKED_MSG, false); return; }
+        var f = e.target;
+        var id = Number(f.id.value) || 0;
+        if (!f.commissionConfirmed.checked) {
+            toast('أكد نسبة العمولة الافتراضية للمورد الأول (نفس تأكيد شاشة الموردين على الكمبيوتر)', false);
+            return;
+        }
+        var data = {
+            id: id,
+            name: f.name.value.trim(),
+            phone: f.phone.value.trim(),
+            address: f.address.value.trim(),
+            commission: parseFloat(f.commission.value) || 0,
+            taxRegistered: f.taxRegistered.checked,
+            taxRegistrationNo: f.taxRegistrationNo.value.trim(),
+            alsoCustomer: f.alsoCustomer.checked,
+            commissionConfirmed: true,
+        };
+        if (!data.name) { toast('اسم المورد مطلوب', false); return; }
+        var ok = await sendAction(id > 0 ? 'MASTER_SUPPLIER_UPDATE' : 'MASTER_SUPPLIER_ADD', data);
+        if (ok) { mstReset('supp'); mstSay('اتحفظ على الكمبيوتر. الأرقام في الجدول بتتحدّث بعد المزامنة الجاية — <button type="button" class="mini-btn" onclick="location.reload()">🔄 تحديث الصفحة</button>'); }
+    }
+
+    async function mstSaveItem(e) {
+        e.preventDefault();
+        if (!writeOpen('master.item.save')) { toast(WRITE_LOCKED_MSG, false); return; }
+        var f = e.target;
+        var id = Number(f.id.value) || 0;
+        var data = {
+            id: id,
+            name: f.name.value.trim(),
+            supplier: f.supplier.value,
+            unit: f.unit.value.trim() || 'كجم',
+            defaultPrice: parseFloat(f.defaultPrice.value) || 0,
+            defaultCostPrice: parseFloat(f.defaultCostPrice.value) || 0,
+            barcode: f.barcode.value.trim(),
+        };
+        if (!data.name || !data.supplier) { toast('اسم الصنف والمورد مطلوبين', false); return; }
+        var ok = await sendAction(id > 0 ? 'MASTER_ITEM_UPDATE' : 'MASTER_ITEM_ADD', data);
+        if (ok) { mstReset('items'); mstSay('اتحفظ على الكمبيوتر. الجدول بيتحدّث بعد المزامنة الجاية — <button type="button" class="mini-btn" onclick="location.reload()">🔄 تحديث الصفحة</button>'); }
+    }
+
+    async function mstToggle(kind) {
+        if (!writeOpen('master.toggleActive')) { toast(WRITE_LOCKED_MSG, false); return; }
+        var ids = mstSelected(kind);
+        if (!ids.length) { toast('حدد سجل واحد على الأقل', false); return; }
+        var ok = await sendAction(kind === 'cust' ? 'MASTER_TOGGLE_CUST' : 'MASTER_TOGGLE_SUPP', { kind: kind === 'cust' ? 'customer' : 'supplier', ids: ids });
+        if (ok) mstSay('اتغيّرت حالة ' + ids.length + ' سجل على الكمبيوتر — <button type="button" class="mini-btn" onclick="location.reload()">🔄 تحديث الصفحة</button>');
+    }
+
+    async function mstDelete(kind) {
+        if (!writeOpen('master.delete')) { toast(WRITE_LOCKED_MSG, false); return; }
+        var ids = mstSelected(kind);
+        if (!ids.length) { toast('حدد سجل واحد على الأقل', false); return; }
+        var label = kind === 'cust' ? 'عميل' : kind === 'supp' ? 'مورد' : 'صنف';
+        var pw = prompt('كلمة سر الحذف (نفس كلمة سر الكمبيوتر) لحذف ' + ids.length + ' ' + label + ':');
+        if (pw === null) return;
+        if (!pw) { toast('كلمة سر الحذف مطلوبة', false); return; }
+        if (!confirm('حذف ' + ids.length + ' ' + label + ' نهائياً؟')) return;
+        var ok = await sendAction('MASTER_DELETE', { kind: kind === 'cust' ? 'customer' : kind === 'supp' ? 'supplier' : 'item', ids: ids, deletePassword: pw });
+        if (ok) mstSay('اتنفّذ الحذف على الكمبيوتر — <button type="button" class="mini-btn" onclick="location.reload()">🔄 تحديث الصفحة</button>');
+    }
+
+    function mstCsv(rows, heads, name) {
+        var sb = '\uFEFF' + heads.join(',') + '\\r\\n';
+        rows.forEach(function (r) {
+            sb += r.map(function (v) { return '"' + String(v === undefined || v === null ? '' : v).split('"').join('""') + '"'; }).join(',') + '\\r\\n';
+        });
+        var blob = new Blob([sb], { type: 'text/csv;charset=utf-8' });
+        var a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = name + '_' + TODAY_C + '.csv';
+        document.body.appendChild(a); a.click(); document.body.removeChild(a);
+        toast('تم تنزيل ملف CSV (يفتح في Excel)', true);
+    }
+
+    function mstExport(kind) {
+        if (kind === 'customer') {
+            mstCsv(M_CUST.map(function (c) { return [c.code, c.name, c.phone, c.address, c.creditLimit, c.totalPurchases, c.totalPaid, c.balance, c.isActive ? 'نشط' : 'موقوف']; }),
+                ['الكود', 'الاسم', 'الهاتف', 'العنوان', 'سقف الائتمان', 'إجمالي المشتريات', 'المسدد', 'الرصيد المتبقي', 'الحالة'], 'العملاء');
+        } else if (kind === 'supplier') {
+            mstCsv(M_SUPP.map(function (s) { return [s.code, s.name, s.phone, s.address, s.commission, s.isActive ? 'نشط' : 'موقوف']; }),
+                ['الكود', 'اسم المورد', 'الهاتف', 'العنوان', 'العمولة', 'الحالة'], 'الموردين');
+        } else {
+            mstCsv(M_ITEMS.map(function (i) { return [i.code, i.name, i.supplier, i.unit, i.defaultPrice, i.defaultCostPrice, i.barcode]; }),
+                ['كود الصنف', 'اسم الصنف', 'المورد', 'الوحدة', 'السعر الافتراضي', 'سعر التكلفة', 'الباركود'], 'الأصناف');
+        }
+    }
+
+    async function mstQuery(action_type, data) {
+        if (!currentUser || !currentUser.token) { toast('سجّل الدخول الأول', false); return null; }
+        var resp = await postAction({ agency_key: AGENCY_KEY, action_type: action_type, user_name: currentUser.full_name, data: data || {}, client_id: 'WEB-MST-' + action_type + '-' + uid(), token: currentUser.token });
+        if (!resp || resp.netErr) { toast('تعذّر الوصول للسيرفر', false); return null; }
+        var j = resp.json;
+        if (!j || j.success !== true) { toast((j && j.message) || 'الكمبيوتر مش متاح دلوقتي', false); return null; }
+        return j.data;
+    }
+
+    async function mstTemplate(kind) {
+        var d = await mstQuery('MASTER_TEMPLATE', { kind: kind });
+        if (!d || !d.base64) { toast('القالب محتاج اتصال بالكمبيوتر', false); return; }
+        var bin = atob(d.base64), bytes = new Uint8Array(bin.length);
+        for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        var a = document.createElement('a');
+        a.href = URL.createObjectURL(new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+        a.download = d.fileName || (kind + '.xlsx');
+        document.body.appendChild(a); a.click(); document.body.removeChild(a);
+        toast('تم تنزيل قالب الاستيراد', true);
+    }
+
+    function mstImport(kind) {
+        if (!writeOpen('master.import')) { toast(WRITE_LOCKED_MSG, false); return; }
+        var inp = document.createElement('input');
+        inp.type = 'file';
+        inp.accept = '.xlsx,.xls';
+        inp.onchange = function () {
+            var file = inp.files && inp.files[0];
+            if (!file) return;
+            var reader = new FileReader();
+            reader.onload = async function () {
+                var b64 = String(reader.result).split(',')[1] || '';
+                if (!b64) { toast('الملف فاضي', false); return; }
+                var ok = await sendAction('MASTER_IMPORT', { kind: kind, fileName: file.name, fileBase64: b64 });
+                if (ok) mstSay('اترفع الملف للكمبيوتر — النتيجة بتظهر على شاشة الكمبيوتر وفي سجل النشاط. <button type="button" class="mini-btn" onclick="location.reload()">🔄 تحديث الصفحة</button>');
+            };
+            reader.readAsDataURL(file);
+        };
+        inp.click();
+    }
+
+    function mstOpenStatement(kind) {
+        switchTab('tab-statement');
+        var t = document.getElementById('stType');
+        if (t) { t.value = kind; if (typeof fillStParties === 'function') fillStParties(); }
+    }
+
+    async function mstLoadGradesCrates() {
+        var gb = document.getElementById('mstGradeBody'), cb = document.getElementById('mstCrateBody');
+        var g = await mstQuery('MASTER_GRADE_LIST', {});
+        if (Array.isArray(g)) {
+            gb.innerHTML = g.length ? g.map(function (x) {
+                var id = Number(x.Id !== undefined ? x.Id : x.id) || 0, name = x.Name || x.name || '';
+                return '<tr><td>' + esc(name) + '</td><td><button type="button" class="mini-btn" data-lic="Grades_Delete" data-write="master.grade.delete" onclick="mstDelGrade(' + id + ')">🗑️</button></td></tr>';
+            }).join('') : '<tr><td colspan="2" class="note">مفيش درجات مسجلة.</td></tr>';
+        } else if (gb) {
+            gb.innerHTML = '<tr><td colspan="2" class="note">الكمبيوتر مش متاح — الجدول فاضي.</td></tr>';
+        }
+        var c = await mstQuery('MASTER_CRATE_LIST', {});
+        if (Array.isArray(c)) {
+            cb.innerHTML = c.length ? c.map(function (x) {
+                var id = Number(x.id !== undefined ? x.id : x.Id) || 0;
+                return '<tr><td>' + esc(x.name || x.Name || '') + '</td><td>' + fmt(x.tareWeight !== undefined ? x.tareWeight : x.TareWeight) + '</td><td>' + fmt(x.defaultPrice !== undefined ? x.defaultPrice : x.DefaultPrice) + ' ج</td>'
+                    + '<td><button type="button" class="mini-btn" data-lic="CrateTypes_Delete" data-write="master.crate.delete" onclick="mstDelCrate(' + id + ')">🗑️</button></td></tr>';
+            }).join('') : '<tr><td colspan="4" class="note">مفيش أنواع صناديق مسجلة.</td></tr>';
+        } else if (cb) {
+            cb.innerHTML = '<tr><td colspan="4" class="note">الكمبيوتر مش متاح — الجدول فاضي.</td></tr>';
+        }
+        applyLicenceToButtons();
+    }
+
+    async function mstAddGrade(e) {
+        e.preventDefault();
+        if (!writeOpen('master.grade.add')) { toast(WRITE_LOCKED_MSG, false); return; }
+        var f = e.target;
+        var ok = await sendAction('MASTER_GRADE_ADD', { name: f.name.value.trim() });
+        if (ok) { f.reset(); mstLoadGradesCrates(); }
+    }
+
+    async function mstDelGrade(id) {
+        if (!confirm('حذف الدرجة دي؟')) return;
+        var ok = await sendAction('MASTER_GRADE_DELETE', { id: id });
+        if (ok) mstLoadGradesCrates();
+    }
+
+    async function mstSaveCrate(e) {
+        e.preventDefault();
+        if (!writeOpen('master.crate.save')) { toast(WRITE_LOCKED_MSG, false); return; }
+        var f = e.target;
+        var ok = await sendAction('MASTER_CRATE_SAVE', {
+            name: f.name.value.trim(),
+            tareWeight: parseFloat(f.tareWeight.value) || 0,
+            defaultPrice: parseFloat(f.defaultPrice.value) || 0,
+        });
+        if (ok) { f.reset(); mstLoadGradesCrates(); }
+    }
+
+    async function mstDelCrate(id) {
+        if (!confirm('حذف نوع الصندوق ده؟')) return;
+        var ok = await sendAction('MASTER_CRATE_DELETE', { id: id });
+        if (ok) mstLoadGradesCrates();
+    }
+
     async function handlePartySubmit(e) {
         e.preventDefault();
         var f = e.target, isC = f.Kind.value === 'c', x = parseFloat(f.Extra.value) || 0;
