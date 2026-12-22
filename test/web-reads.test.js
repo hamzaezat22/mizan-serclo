@@ -111,7 +111,8 @@ function req(method, url, body, headers = {}) {
     ok('ومفيش «التعديل من الكمبيوتر» في البوابة', !page.body.includes('التعديل من الكمبيوتر'));
     for (const [tab, label] of [['tab-zeroprice', 'الفواتير الصفرية'], ['tab-shifthist', 'أرشيف الورديات'], ['tab-variance', 'فروق الورديات'], ['tab-archive', 'أرشيف العمليات'], ['tab-eta', 'الفاتورة الإلكترونية']]) {
         ok('صفحة «' + label + '» موجودة في البوابة', page.body.includes('id="' + tab + '"'));
-        ok('وبندها ظاهر في القايمة', page.body.includes('data-tab="' + tab + '"'));
+        // البند إما في القايمة الجانبية (زي الديسكتوب) أو شاشة فرعية ليها زرار في شاشتها الأم
+        ok('وبندها ظاهر في القايمة أو ليها مدخل من شاشتها', page.body.includes('data-tab="' + tab + '"') || page.body.includes("switchTab('" + tab + "')"));
     }
 
     // ٤) البند المقفول في الترخيص يظهر باهت بـ🔒 مش يختفي

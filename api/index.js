@@ -2,6 +2,10 @@
 const crypto = require('crypto');
 const nodemailer = require('nodemailer');
 const screens = require('../lib/screens');
+// قائمة الأقسام على الويب = قائمة الديسكتوب الجانبية بالحرف، وأرقام الشاشات المشتقة من نفس
+// مصادر الكمبيوتر (الأستاذ واللقطة) في مكان واحد بدل حساب مكرر جوه الصفحة.
+const navModel = require('../lib/nav');
+const webdata = require('../lib/webdata');
 
 const redis = new Redis({
     url: process.env.UPSTASH_REDIS_REST_URL || process.env.KV_REST_API_URL,
@@ -3578,16 +3582,46 @@ document.getElementById('go').onclick=load; load();
             const checks = V(data.checks);
             const weighbridgeTickets = V(data.weighbridge_tickets);
 
+            // ===== أرقام الشاشات المشتقة =====
+            // كل رقم هنا محسوب بنفس قواعد استعلام الكمبيوتر اللي بيغذي نفس الشاشة (lib/webdata.js).
+            // قبل كده كانت الخزنة = مجموع الورديات المفتوحة بس (صفر لو مفيش وردية)، والأرصدة من
+            // عمود Balance غير الموجود في قاعدة الكمبيوتر، فالويب كان بيوري أرقام مختلفة عن الديسكتوب.
+            const todayC = cairoToday();
+            const logicalDay = String(data.logical_date || todayC).slice(0, 10);
+            const ledger = await webdata.ledgerFigures(redis, key);
+            const closedYears = await webdata.readSection(redis, key, 'ClosedFiscalYears');
+            const balances = webdata.customerBalances({ customers, sales: recentSales, collections, closedYears, logicalDate: logicalDay });
+            const pendingList = webdata.pendingInvoices(recentSales);
+            const allChecks = await webdata.allChecks(redis, key, checks);
+            const dayFigures = webdata.daySales(recentSales, logicalDay);
+            const openCarsTotal = webdata.openCarsCount(floorStock);
+            // ورديات مفتوحة من المرجعيات (نفس قسم OpenShifts اللي بيقراه الهاتف) — للشريط العلوي
+            // ولشارة الحالة زي الديسكتوب.
+            const openShifts = await webdata.readSection(redis, key, 'OpenShifts');
+            // الدفاتر والقوائم المخصصة: نفس قسم CustomScreens اللي الديسكتوب بيرفعه للمرجعيات.
+            const customScreens = await webdata.readSection(redis, key, 'CustomScreens');
+            const openShift = Array.isArray(openShifts) && openShifts.length ? openShifts[0] : null;
+            const shiftBadge = sessPriv
+                ? '👑 الإدارة العامة (الخزينة مطابقة 100%)'
+                : (openShift ? `🟢 وردية: ${esc(openShift.UserName || openShift.userName || '')} (#${esc(openShift.Id || openShift.id || '')})` : '⚠️ الوردية مغلقة');
+
             const getName = o => o.Name || o.name || o.FullName || o.fullName || '';
             const getSupplier = o => o.Supplier || o.supplier || '';
             const getPrice = o => Number(o.DefaultPrice || o.defaultPrice || o.Price || o.price || 0);
-            const getBalance = o => Number(o.Balance || o.balance || 0);
+            // رصيد الطرف من نفس معادلة عرض الكمبيوتر (افتتاحي + مبيعات + ضريبة − مدفوع − تحصيلات).
+            const balanceOf = name => {
+                const b = balances.byName.get(String(name || '').trim());
+                return b ? b.balance : 0;
+            };
+            const getBalance = o => balanceOf(getName(o));
             const getVehicle = o => o.Vehicle || o.vehicle || '';
             const getDate = o => o.Date || o.date || '';
             const getItem = o => o.Item || o.item || '';
 
             const toN = v => Number(v) || 0;
-            const fm = v => toN(v).toLocaleString();
+            // المبالغ بخانتين عشريتين زي N2 على الديسكتوب (كانت بتتقرب لعدد صحيح).
+            const fm = v => webdata.round2(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+            const fm0 = v => toN(v).toLocaleString('en-US');
             const AR_COLS = { Id: 'م', Date: 'التاريخ', DueDate: 'الاستحقاق', Amount: 'المبلغ', Total: 'الإجمالي', Value: 'القيمة', Supplier: 'المورد', Customer: 'العميل',
                 Status: 'الحالة', CheckNo: 'رقم الشيك', CheckNumber: 'رقم الشيك', Number: 'الرقم', BankName: 'البنك', Description: 'البيان', Notes: 'ملاحظات',
                 InvoiceNo: 'الفاتورة', Item: 'الصنف', Weight: 'الوزن', Qty: 'الكمية', Price: 'السعر', Type: 'النوع', Kind: 'النوع', PaymentMethod: 'طريقة الدفع',
@@ -3611,13 +3645,19 @@ document.getElementById('go').onclick=load; load();
                     arr.slice(0, 300).map(o => `<tr>${cols.map(c => `<td>${typeof o[c] === 'number' ? o[c].toLocaleString() : esc(o[c] == null ? '' : String(o[c]))}</td>`).join('')}</tr>`).join('') + `</table></div>`;
             };
             const bankTotal = sessPriv ? bankAccounts.reduce((a, b) => a + toN(b.Balance || b.balance), 0) : 0;
-            const drawerCash = toN(m.drawer_cash);
-            const debtors = customers.map(c => ({ name: getName(c), bal: getBalance(c) })).filter(x => x.bal > 0).sort((a, b) => b.bal - a.bal);
-            const creditors = customers.map(c => ({ name: getName(c), bal: getBalance(c) })).filter(x => x.bal < 0).sort((a, b) => a.bal - b.bal);
-            const totalDebt = debtors.reduce((a, x) => a + x.bal, 0);
-            const totalCredit = creditors.reduce((a, x) => a + x.bal, 0);
-            const pendingInv = recentSales.filter(s => toN(s.RemainingAmount || s.remainingAmount) > 0);
-            const pendingTotal = pendingInv.reduce((a, s) => a + toN(s.RemainingAmount || s.remainingAmount), 0);
+            // نقدية الدرج: رصيد الأستاذ (نفس كارت «رصيد الدرج» على لوحة الديسكتوب). متوقع الوردية
+            // المفتوحة بيتعرض جنبه باسمه، مش بدله — كان هو اللي بيتعرض لوحده فبيطلع صفر بلا وردية.
+            const shiftCash = toN(m.drawer_cash);
+            const drawerCash = ledger.hasData ? ledger.cash : shiftCash;
+            const receivables = ledger.hasData ? ledger.receivables : null;
+            const profitToday = ledger.hasData ? ledger.profitOn(logicalDay) : toN(m.net_profit);
+            const partyBalances = Array.from(balances.byName.values());
+            const debtors = partyBalances.filter(x => x.balance > 0).map(x => ({ name: x.name, bal: x.balance })).sort((a, b) => b.bal - a.bal);
+            const creditors = partyBalances.filter(x => x.balance < 0).map(x => ({ name: x.name, bal: x.balance })).sort((a, b) => a.bal - b.bal);
+            const totalDebt = webdata.round2(debtors.reduce((a, x) => a + x.bal, 0));
+            const totalCredit = webdata.round2(creditors.reduce((a, x) => a + x.bal, 0));
+            const pendingInv = pendingList;
+            const pendingTotal = webdata.round2(pendingList.reduce((a, s) => a + s.remaining, 0));
             const syncAgeMin = Math.max(0, Math.round((Date.now() - new Date(data.last_sync).getTime()) / 60000));
             const syncAgeText = syncAgeMin < 1 ? 'الآن' : syncAgeMin < 60 ? `منذ ${syncAgeMin} دقيقة` : syncAgeMin < 1440 ? `منذ ${Math.round(syncAgeMin / 60)} ساعة` : `منذ ${Math.round(syncAgeMin / 1440)} يوم`;
             const syncStale = syncAgeMin > 1440;
@@ -3626,7 +3666,6 @@ document.getElementById('go').onclick=load; load();
             const noParties = customers.length + suppliers.length === 0;
             const partiesWarn = noParties ? `<div class="sync-note stale">⚠️ قايمة العملاء والموردين في السحابة فاضية (${customers.length} عميل / ${suppliers.length} مورد) رغم إن آخر مزامنة ${syncAgeText}. دي مش مشكلة شاشة: الكمبيوتر مش بيبعت القايمتين في الرفع. اضغط «مزامنة فورية» من الكمبيوتر (الإعدادات ⚙️ ← الربط والمزامنة السحابية 📱)، ولو فضلت فاضية يبقى نسخة الكمبيوتر محتاجة تحديث.</div>` : '';
 
-            const todayC = cairoToday();
             const dayDiff = d => Math.floor((new Date(todayC + 'T00:00:00Z') - new Date(String(d).slice(0, 10) + 'T00:00:00Z')) / 86400000);
             const pick = (o, ...ks) => { for (const k of ks) { if (o[k] != null && o[k] !== '') return o[k]; } return ''; };
             const jsonS = o => JSON.stringify(o).replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
@@ -3647,15 +3686,15 @@ document.getElementById('go').onclick=load; load();
                 return `<div class="tbl-wrap"><table><thead><tr>${cols.map(c => `<th>${esc(colName(c))}</th>`).join('')}<th>التنبيه</th></tr></thead><tbody>` +
                     arr.slice(0, 300).map(o => { const ci = checkInfo(o); return `<tr>${cols.map(c => `<td>${typeof o[c] === 'number' ? o[c].toLocaleString() : esc(o[c] == null ? '' : String(o[c]))}</td>`).join('')}<td>${ci ? `<span class="bdg ${ci.lvl}">${esc(ci.text)}</span>` : ''}</td></tr>`; }).join('') + `</tbody></table></div>`;
             };
-            const pendingTable = arr => arr.length ? `<div class="tbl-wrap"><table><thead><tr><th>الفاتورة</th><th>التاريخ</th><th>العميل</th><th>الإجمالي</th><th>المتبقي</th><th>إجراء</th></tr></thead><tbody>${arr.map(s => {
-                const cust = s.Customer || s.customer || '';
-                const rem = toN(s.RemainingAmount || s.remainingAmount);
-                return `<tr><td><b>${esc(s.InvoiceNo || s.invoiceNo)}</b></td><td>${esc(s.Date || s.date)}</td><td>${esc(cust)}</td><td>${fm(s.Value || s.value)} ج</td><td style="color:#DC2626;font-weight:bold;">${fm(rem)} ج</td><td><button type="button" class="mini-btn" data-cust="${esc(cust)}" data-amt="${rem}" onclick="quickCollect(this)">💵 تحصيل</button> <button type="button" class="mini-btn" data-n="${esc(cust)}" onclick="openStatement('c', this.getAttribute('data-n'))">📄 كشف</button></td></tr>`;
+            const pendingTable = arr => arr.length ? `<div class="tbl-wrap"><table><thead><tr><th>الفاتورة</th><th>التاريخ</th><th>العميل</th><th>الأصناف</th><th>الإجمالي</th><th>المدفوع</th><th>المتبقي</th><th>إجراء</th></tr></thead><tbody>${arr.map(s => {
+                const cust = s.customer || '';
+                const rem = s.remaining;
+                return `<tr><td><b>${esc(s.invoiceNo)}</b></td><td>${esc(s.date)}</td><td>${esc(cust)}</td><td>${esc(s.itemsSummary || '')}</td><td>${fm(s.total)} ج</td><td>${fm(s.paid)} ج</td><td style="color:#DC2626;font-weight:bold;">${fm(rem)} ج</td><td><button type="button" class="mini-btn" data-cust="${esc(cust)}" data-amt="${rem}" onclick="quickCollect(this)">💵 تحصيل</button> <button type="button" class="mini-btn" data-n="${esc(cust)}" onclick="openStatement('c', this.getAttribute('data-n'))">📄 كشف</button></td></tr>`;
             }).join('')}</tbody></table></div>` : '<div class="empty">لا توجد فواتير آجلة.</div>';
 
             // التنبيهات
             const alerts = [];
-            checks.forEach(c => {
+            allChecks.forEach(c => {
                 const ci = checkInfo(c);
                 if (ci) alerts.push({ lvl: ci.lvl, txt: `شيك ${pick(c, 'CheckNo', 'CheckNumber', 'Number')} ${pick(c, 'Payee', 'Drawer', 'Customer', 'Supplier')} بمبلغ ${fm(pick(c, 'Amount', 'amount'))} ج — ${ci.text}` });
             });
@@ -3682,10 +3721,13 @@ document.getElementById('go').onclick=load; load();
             const dayStr = String(data.logical_date || todayC).slice(0, 10);
             const dOf = o => String(o.Date || o.date || '').slice(0, 10);
             const salesDay = recentSales.filter(x => dOf(x) === dayStr);
-            const dSales = salesDay.reduce((a, x) => a + toN(x.Value || x.value), 0);
+            // المبيعات من نفس حساب لوحة الديسكتوب: الصافي والإجمالي والمرتجعات مع بعض.
+            const dSales = dayFigures.net;
+            const dGross = dayFigures.gross;
+            const dReturns = dayFigures.returns;
             const dPaid = salesDay.reduce((a, x) => a + toN(x.PaidAmount || x.paidAmount), 0);
             const dRem = salesDay.reduce((a, x) => a + toN(x.RemainingAmount || x.remainingAmount), 0);
-            const dInv = new Set(salesDay.map(x => x.InvoiceNo || x.invoiceNo)).size;
+            const dInv = dayFigures.invoices;
             const dCol = collections.filter(x => dOf(x) === dayStr).reduce((a, x) => a + toN(x.Amount || x.amount), 0);
             const dExp = expenses.filter(x => dOf(x) === dayStr).reduce((a, x) => a + toN(x.Amount || x.amount), 0);
             const dPur = purchases.filter(x => dOf(x) === dayStr).reduce((a, x) => a + toN(x.Value || x.value), 0);
@@ -3712,12 +3754,15 @@ document.getElementById('go').onclick=load; load();
                     .filter(x => unpricedLine(x) === 1)
                     .map(x => String(x.InvoiceNo || x.invoiceNo || ''))
             );
-            const C_SALES = recentSales.map(x => ({ n: String(x.InvoiceNo || x.invoiceNo || ''), d: dOf(x), c: x.Customer || x.customer || '', i: x.Item || x.item || '', su: x.Supplier || x.supplier || '', lk: x.LoadKey || x.loadKey || '', ve: x.Vehicle || x.vehicle || '', v: toN(x.Value || x.value), p: toN(x.PaidAmount || x.paidAmount), r: toN(x.RemainingAmount || x.remainingAmount), q: toN(x.Qty || x.qty), w: toN(x.Weight || x.weight), pr: toN(x.Price || x.price), u: unpricedLine(x), ds: toN(x.Discount || x.discount), pm: x.PaymentMethod || x.paymentMethod || '' }));
+            // نفس أعمدة سجل المبيعات على الديسكتوب: الصنف/المورد/الفرز/العدد/الوزن/السعر/الإجمالي/المدفوع/المتبقي/الطريقة/المحاسب.
+            const C_SALES = recentSales.map(x => ({ n: String(x.InvoiceNo || x.invoiceNo || ''), d: dOf(x), c: x.Customer || x.customer || '', i: x.Item || x.item || '', su: x.Supplier || x.supplier || '', gr: x.Grade || x.grade || '', lk: x.LoadKey || x.loadKey || '', ve: x.Vehicle || x.vehicle || '', v: toN(x.Value || x.value), p: toN(x.PaidAmount || x.paidAmount), r: toN(x.RemainingAmount || x.remainingAmount), q: toN(x.Qty || x.qty), w: toN(x.Weight || x.weight), pr: toN(x.Price || x.price), u: unpricedLine(x), ds: toN(x.Discount || x.discount), pm: x.PaymentMethod || x.paymentMethod || '', by: x.CreatedBy || x.createdBy || '', tx: toN(x.TaxAmount || x.taxAmount), rt: (x.IsReturn === true || x.IsReturn === 1 || x.IsReturn === 'true') ? 1 : 0 }));
             const C_COLS = collections.map(x => ({ n: String(x.ReceiptNo || x.receiptNo || ''), d: dOf(x), c: x.Customer || x.customer || '', a: toN(x.Amount || x.amount), m: x.PaymentMethod || x.paymentMethod || '' }));
             const C_EXP = expenses.map(x => ({ d: dOf(x), a: toN(x.Amount || x.amount) }));
             const C_PUR = purchases.map(x => ({ d: dOf(x), s: x.Supplier || x.supplier || '', i: x.Item || x.item || '', v: toN(x.Value || x.value), p: toN(x.PaidAmount || x.paidAmount) }));
             const C_LOADS = loads.map(l => ({ k: `${getSupplier(l)} | ${getVehicle(l)} | ${getDate(l)}`, s: getSupplier(l), ve: getVehicle(l), d: String(getDate(l)).slice(0, 10), i: getItem(l), f: toN(l.Freight || l.freight), ft: l.FreightType || l.freightType || 'fixed', cm: toN(l.Commission != null ? l.Commission : (l.commission != null ? l.commission : 5)), ct: l.CommissionType || l.commissionType || 'percent' }));
             const C_CUST = customers.map(c => ({ n: getName(c), b: getBalance(c) }));
+    // الفواتير الآجلة (مجمعة بالفاتورة زي شاشة الديسكتوب) — بيستخدمها مربع «سداد لفاتورة محددة» في العميل.
+    const PENDING_LIST = pendingList.map(p => ({ invoiceNo: p.invoiceNo, customer: p.customer, remaining: p.remaining, date: p.date }));
             const C_SUPP = suppliers.map(x => ({ n: getName(x), cm: toN(x.DefaultCommission || x.defaultCommission || 5) }));
 
             // بضاعة الأرضية مع عمر السيارة
@@ -3772,7 +3817,7 @@ document.getElementById('go').onclick=load; load();
                 'tab-eta': 'Feature_EInvoice',
                 'tab-loadprofit': 'VehicleSupply'
             };
-            const webPageKeys = Array.from(new Set(Object.values(WEB_PAGE_KEYS).filter(Boolean)));
+            const webPageKeys = Array.from(new Set(Object.values(WEB_PAGE_KEYS).filter(Boolean).concat(navModel.pageLicences())));
             const deniedPages = new Set(await licensing.deniedFor(key, webPageKeys));
             // بنود أزرار الشاشات (مش التبويبات): نفس الحساب، عشان الزرار المقفول يقول رسالة الترقية.
             const deniedActionKeys = await licensing.deniedFor(key, LICENCE_CATALOG_KEYS);
@@ -3780,16 +3825,28 @@ document.getElementById('go').onclick=load; load();
             const lockedTabsJs = {};
             Object.keys(WEB_PAGE_KEYS).forEach(t => { if (licLockedTab(t)) lockedTabsJs[t] = t; });
 
-            const NAV = [
-                // القائمة الجانبية: خمسة أقسام زي ما طلب صاحب البرنامج، والترتيب جوه كل قسم من
-                // اليومي (البيع والتحصيل) للأرشيف والتقارير. نفس الأيقونات والألوان والستايل.
-                { icon: '🏠', name: 'الرئيسية', open: true, items: [['tab-dash', '🏠', 'الرئيسية'], ['tab-dashprofits', '📈', 'أرباح لوحة المعلومات'], ['tab-alerts', '🔔', 'التنبيهات' + (alerts.length ? ' (' + alerts.length + ')' : '')]] },
-                { icon: '🛒', name: 'المبيعات', open: true, items: [['tab-pos', '🛒', 'نقطة البيع (POS)'], ['tab-sales-reg', '📋', 'سجل المبيعات'], ['tab-pending', '📄', 'الفواتير الآجلة'], ['tab-zeroprice', '🏷️', 'الفواتير الصفرية'], ['tab-shift', '🕘', 'الوردية (فتح وتقفيل)'], ['tab-shifthist', '🗂️', 'أرشيف الورديات'], ['tab-variance', '⚖️', 'فروق الورديات']] },
-                { icon: '🚚', name: 'المخزون', open: true, items: [['tab-stock', '📦', 'جرد بضاعة الأرضية'], ['tab-load', '🚚', 'ساحة توريد السيارات'], ['tab-settle', '🚛', 'تصفية سيارات الأمانة', 1], ['tab-pur', '📥', 'فواتير المشتريات'], ['tab-crate', '📦', 'حركة الصناديق والرهن'], ['tab-wb', '⚖️', 'ميزان بسكول']] },
-                { icon: '💰', name: 'خزنة وحسابات', open: true, items: [['tab-col', '🧾', 'سندات التحصيل'], ['tab-exp', '💸', 'الخزينة والمصروفات'], ['tab-treasury', '💰', 'الخزنة', 1], ['tab-payments', '🧾', 'المدفوعات'], ['tab-bank', '🏦', 'البنوك والشيكات', 1], ['tab-debts', '📒', 'المديونيات'], ['tab-master', '👥', 'دليل الحسابات'], ['tab-statement', '📄', 'كشف حساب'], ['tab-settlements', '⚖️', 'التسويات والمقاصة']] },
-                { icon: '📊', name: 'تقارير', items: [['tab-profit', '📈', 'الأرباح', 1], ['tab-day', '📆', 'ملخص اليوم', 1], ['tab-ledger', '📚', 'دفتر الأستاذ'], ['tab-ifrs', '📑', 'القوائم المالية IFRS']] },
-                { icon: '⚙️', name: 'الإعدادات', items: [['tab-settings', '⚙️', 'لوحة الإعدادات'], ['tab-postingrules', '🧩', 'قواعد الترحيل'], ['tab-ai', '🤖', 'استوديو الذكاء الاصطناعي'], ['tab-key', '🔑', 'كود الوكالة والاقتران', 1], ['tab-shop', '🧾', 'ضريبة القيمة المضافة', 1], ['tab-eta', '🧾', 'الفاتورة الإلكترونية'], ['tab-archive', '📦', 'أرشيف العمليات'], ['tab-deleted', '🗑️', 'سجل المحذوفات'], ['tab-printer', '🖨️', 'إعدادات الطابعات'], ['tab-log', '🕘', 'سجل النشاط', 1]] }
-            ];
+            // القائمة الجانبية = قائمة الديسكتوب الجانبية بالحرف (lib/nav.js): نفس الستة أقسام
+            // بنفس الترتيب والأسماء والبنود. المقفول في الترخيص بيفضل ظاهر باهت وعليه 🔒 وبيقول
+            // رسالة الترقية (زي الديسكتوب)، واللي المستخدم مش مصرح له بيفضل ظاهر وبيرفض برسالة صلاحية.
+            const NAV = navModel.SECTIONS.map(sec => ({
+                title: sec.title,
+                open: sec.open,
+                items: sec.items.map(it => {
+                    const locked = it.lic ? deniedPages.has(it.lic) : false;
+                    const allowed = !it.perm || sessPriv || sessPerms.includes(it.perm);
+                    return { tab: it.tab || '', href: it.href || '', icon: it.icon, label: it.label, locked, allowed };
+                }),
+            }));
+
+            // أزرار الشريط العلوي: نفس بوابة الترخيص — المقفول بيفضل ظاهر باهت وعليه 🔒 وبيقول رسالة الترقية.
+            const licLocked = k => !!(k && deniedPages.has(k));
+            // المقفول: الضغط بينادي رسالة الترقية بالحرف (نفس نص الديسكتوب)، والمفتوح بيمشي للشاشة.
+            const tbBtn = (tab, lic, label) => licLocked(lic)
+                ? `<button type="button" class="tb-btn nav-locked" onclick="licenceNotice('${label}')">${label} 🔒</button>`
+                : `<button type="button" class="tb-btn" onclick="topAction('${tab}','${lic}','${label}')">${label}</button>`;
+            const tbMenuBtn = (action, lic, label) => licLocked(lic)
+                ? `<button type="button" class="nav-locked" onclick="licenceNotice('${label}')">${label} 🔒</button>`
+                : `<button type="button" onclick="shiftAction('${action}','${lic}','${label}')">${label}</button>`;
 
             const currentOrigin = originOf(req);
             const pairingConfigJson = JSON.stringify({
@@ -3972,8 +4029,35 @@ body.busy .submit-btn { opacity: .6; pointer-events: none; }
 }
 
 /* 3) الشريط العلوي: عنوان الشاشة في سطر واحد، ما يدفعش زرار القائمة */
-.topbar { min-height: 46px; padding: 6px 12px; }
+.topbar { min-height: 46px; padding: 6px 12px; flex-wrap: wrap; }
 .topbar #topTitle { flex: 1 1 auto; min-width: 0; text-align: right; font-size: 15px; line-height: 1.5; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* شريط أدوات الديسكتوب: نفس أزراره بنفس الترتيب (فاتورة/تغذية/إشعارات/واتساب/عمليات الوردية) */
+.tb-btn { width: auto; background: #38050E; color: #D4AF37; border: 1px solid #D4AF37; border-radius: 8px; padding: 6px 10px; font-size: 12px; font-weight: 800; cursor: pointer; font-family: inherit; }
+.tb-btn:hover { background: #5A0817; }
+.tb-btn.nav-locked, .tb-menu button.nav-locked { opacity: .45; cursor: not-allowed; }
+.tb-menu-wrap { position: relative; }
+.tb-menu { display: none; position: absolute; top: 110%; right: 0; z-index: 120; min-width: 230px; background: #2A040B; border: 1px solid #D4AF37; border-radius: 10px; padding: 6px; box-shadow: 0 10px 26px rgba(0,0,0,.5); }
+.tb-menu.open { display: block; }
+.tb-menu button { display: block; width: 100%; text-align: right; background: transparent; color: #FAF4F1; border: 0; border-radius: 8px; padding: 9px 10px; font-size: 12.5px; font-family: inherit; cursor: pointer; }
+.tb-menu button:hover { background: #5A0817; color: #D4AF37; }
+/* تخطيط الشاشات اللي على الديسكتوب مقسومة عمودين (التحصيل، نقطة البيع) */
+.split-2 { display: grid; grid-template-columns: minmax(300px, 380px) minmax(0, 1fr); gap: 12px; align-items: start; }
+@media (max-width: 900px) { .split-2 { grid-template-columns: 1fr; } }
+.filters-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: end; }
+.filters-row label { display: flex; flex-direction: column; font-size: 11.5px; font-weight: 800; color: #5A0817; margin: 0; }
+.filters-row input, .filters-row select { margin-top: 3px; padding: 6px 8px; font-size: 12.5px; }
+.debt-card { display: flex; justify-content: space-between; align-items: center; gap: 8px; background: #FFF; border: 1px solid #D4AF37; border-radius: 8px; padding: 8px 10px; margin: 8px 0; font-size: 12px; font-weight: 800; color: #5A0817; }
+.debt-card b { font-size: 15px; color: #DC2626; }
+label.chk { display: flex; align-items: center; gap: 8px; font-weight: 800; color: #5A0817; margin: 8px 0; }
+#salesRegTable th, #salesRegTable td, #colTable th, #colTable td { white-space: nowrap; }
+/* ترويسة لوحة الديسكتوب */
+.hero { background: linear-gradient(135deg,#2A040B,#4A0A14); border: 1.5px solid #D4AF37; border-radius: 14px; padding: 14px 16px; margin-bottom: 10px; color: #FAF4F1; text-align: right; }
+.hero-name { font-size: 20px; font-weight: 800; color: #FAF4F1; }
+.hero-tag { font-size: 12px; color: #D4AF37; margin-top: 2px; }
+.hero-meta { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-top: 8px; font-size: 12px; color: #E5D6D2; }
+.badge-shift { background: #38050E; border: 1px solid #D4AF37; color: #D4AF37; border-radius: 999px; padding: 3px 10px; font-weight: 800; font-size: 11.5px; }
+.big-card.c-sales { border-top-color: #38bdf8; }
+.nav-item.nav-noperm { opacity: .55; }
 
 /* 4) رأس الشاشة + شريط الأزرار المقفولة: الأزرار في سطر مستقل، بحجم المحتوى */
 .pg-head { flex-wrap: wrap; row-gap: 8px; }
@@ -4086,67 +4170,94 @@ td { white-space: nowrap; }
             <span id="rangeLabel" class="note" style="margin-right:auto;"></span>
         </div>
 
-        <!-- شريط علوي + قائمة جانبية منسدلة -->
+        <!-- شريط علوي = شريط أدوات الديسكتوب (MainWindow.xaml/MainHeaderToolbar) -->
         <div class="topbar">
-            <button type="button" class="hamb" onclick="openDrawer()" aria-label="القائمة">☰</button>
+            <button type="button" class="hamb" onclick="openDrawer()" aria-label="قائمة الأقسام والدفاتر" title="قائمة الأقسام والدفاتر">☰</button>
+            <button type="button" class="tb-btn" onclick="goHome()" title="الرئيسية">🏠</button>
+            ${tbBtn('tab-pos', 'POS', 'فاتورة (F1)')}
+            ${tbBtn('tab-exp', 'Treasury_CashInjection', 'تغذية (F8)')}
+            ${tbBtn('tab-alerts', 'Notifications', '🔔 الإشعارات (' + alerts.length + ')')}
+            ${tbBtn('tab-day', 'Reports_DaySummary', '💬 تقرير واتساب')}
+            <div class="tb-menu-wrap">
+                <button type="button" class="tb-btn" onclick="toggleShiftMenu(event)">⚡ عمليات الوردية ▼</button>
+                <div class="tb-menu" id="shiftMenu">
+                    ${tbBtn('tab-shift', 'Shift_OpenClose', '🔄 تبديل مستخدم / وردية')}
+                    ${tbBtn('tab-shift', 'Shift_OpenClose', '🏁 تقفيل الوردية الحالية')}
+                    ${tbMenuBtn('freeze', 'Day_Freeze', '🔒 تجميد وإغلاق اليومية')}
+                    ${tbMenuBtn('catchup', 'Day_Reopen', '⏭️ ترحيل اليومية إلى اليوم')}
+                    <button type="button" onclick="handleLogout()">🚪 تسجيل الخروج</button>
+                </div>
+            </div>
             <span id="topTitle">🏠 الرئيسية</span>
         </div>
         <div id="drawerOverlay" class="drawer-overlay" onclick="closeDrawer()"></div>
         <aside id="drawer" class="drawer">
-            <div class="drawer-head"><b>🏢 ${esc(data.agency_name)}</b><button type="button" class="drawer-x" onclick="closeDrawer()">✖</button></div>
+            <div class="drawer-head"><b>📌 أقسام ودفاتر المنظومة</b><button type="button" class="drawer-x" onclick="closeDrawer()">✖</button></div>
             <div class="drawer-user" id="drawerUser">👤 --</div>
             <nav>
-                ${NAV.map(g => `<div class="nav-group${g.open ? ' open' : ''}">
-                    <button type="button" class="nav-gh" onclick="toggleGroup(this)"><span>${g.icon} ${g.name}</span><i>▾</i></button>
+                ${NAV.map((g, gi) => `<div class="nav-group${g.open ? ' open' : ''}">
+                    <button type="button" class="nav-gh" onclick="toggleGroup(this)"><span>${g.title}${navModel.SECTIONS[gi] && navModel.SECTIONS[gi].id === 'reports' ? ' <a href="javascript:switchTab(\'tab-reports\')" style="color:#D4AF37;font-size:11px;font-weight:800">(قائمة)</a>' : ''}</span><i>▾</i></button>
                     <div class="nav-gb">${g.items.map(it => {
-                        const lk = licLockedTab(it[0]);
-                        return `<button type="button" class="nav-item${it[0] === 'tab-dash' ? ' active' : ''}${it[3] ? ' priv-only' : ''}${lk ? ' nav-locked' : ''}" data-tab="${it[0]}" data-title="${it[1]} ${it[2]}" onclick="${lk ? `licenceNotice('${String(it[2]).replace(/'/g, '')}')` : `switchTab('${it[0]}')`}"><span>${it[1]}</span>${it[2]}${lk ? ' 🔒' : ''}</button>`;
+                        const cls = `nav-item${it.locked ? ' nav-locked' : (it.allowed ? '' : ' nav-noperm')}`;
+                        const click = it.locked ? `licenceNotice('${String(it.label).replace(/[\"']/g, '').replace(/^[^\u0600-\u06FF]+/, '')}')` : (it.allowed ? (it.href ? `location.href='${it.href}'` : `switchTab('${it.tab}')`) : `toast('ليس لديك صلاحية فتح هذه الشاشة','err')`);
+                        return `<button type="button" class="${cls}" data-tab="${it.tab || ''}" data-title="${esc(it.label)}" onclick="${click}"><span>${it.icon || ''}</span>${esc(it.label)}${it.locked ? ' 🔒' : ''}</button>`;
                     }).join('')}</div>
                 </div>`).join('')}
-                ${userCanDay ? `<div class="nav-group"><div class="nav-gb"><button type="button" class="nav-item${licDay ? ' nav-locked' : ''}" data-tab="tab-day" data-title="📋 ملخص اليومية" onclick="${licDay ? "licenceNotice('ملخص اليوم')" : "switchTab('tab-day')"}"><span>📋</span>ملخص اليومية${licDay ? ' 🔒' : ''}</button></div></div>` : ''}
-                ${userCanLoadProfit ? `<div class="nav-group"><div class="nav-gb"><button type="button" class="nav-item${licLoadProfit ? ' nav-locked' : ''}" data-tab="tab-loadprofit" data-title="🚚 ربح السيارات" onclick="${licLoadProfit ? "licenceNotice('ربح السيارات')" : "switchTab('tab-loadprofit')"}"><span>🚚</span>ربح السيارات${licLoadProfit ? ' 🔒' : ''}</button></div></div>` : ''}
+                <div class="nav-group open">
+                    <button type="button" class="nav-gh" onclick="toggleGroup(this)"><span>${navModel.CUSTOM_SECTION.title}</span><i>▾</i></button>
+                    <div class="nav-gb" id="customScreensNav"><button type="button" class="nav-item" onclick="switchTab('tab-customscreens')"><span>📑</span>الدفاتر المسجلة</button></div>
+                </div>
             </nav>
             <div class="drawer-foot"><a href="/account">👤 حسابي وتراخيصي</a><button type="button" onclick="handleLogout()">🚪 خروج</button></div>
         </aside>
 
-        <!-- 1. الرئيسية: كروت الأرباح والخزنة والمدفوعات والمديونيات -->
+        <!-- 1. الرئيسية = لوحة الديسكتوب (MainWindow.xaml): نفس الكروت الأربعة بنفس الترتيب
+             والأسماء والأسطر التفصيلية، وكل كارت بيفتح نفس الشاشة اللي بيفتحها على الكمبيوتر. -->
         <div id="tab-dash" class="tab-content active">
+            <div class="hero">
+                <div class="hero-name">${esc(data.agency_name)}</div>
+                <div class="hero-tag">دقة الحساب.. وعدالة الميزان</div>
+                <div class="hero-meta">
+                    <span class="badge-shift">${shiftBadge}</span>
+                    <span>📅 اليومية: ${esc(logicalDay)}</span>
+                </div>
+            </div>
             ${syncLine}
             ${partiesWarn}
             <div class="home-grid">
-                <div class="big-card c-profit priv-only" onclick="switchTab('tab-profit')">
-                    <div class="bc-top"><span class="bc-ico">📈</span>الأرباح</div>
-                    <div class="bc-val">${fm(m.net_profit)} ج</div>
-                    <div class="bc-sub">مبيعات اليوم: ${fm(m.today_sales)} ج</div>
-                    <div class="bc-go">عرض التفاصيل ◂</div>
+                <div class="big-card c-treasury" onclick="switchTab('tab-treasury')">
+                    <div class="bc-top"><span class="bc-ico">💰</span>رصيد الدرج</div>
+                    <div class="bc-val">${fm(drawerCash)} ج</div>
+                    <div class="bc-sub">المتوقع في الوردية المفتوحة: ${fm(shiftCash)} ج</div>
+                    <div class="bc-go">عرض حركة الخزينة ↗</div>
                 </div>
-                <div class="big-card c-treasury priv-only" onclick="switchTab('tab-treasury')">
-                    <div class="bc-top"><span class="bc-ico">💰</span>الخزنة</div>
-                    <div class="bc-val">${fm(drawerCash + bankTotal)} ج</div>
-                    <div class="bc-sub">نقدية الدرج: ${fm(drawerCash)} • البنوك: ${fm(bankTotal)}</div>
-                    <div class="bc-go">عرض التفاصيل ◂</div>
+                <div class="big-card c-sales" onclick="switchTab('tab-sales-reg')">
+                    <div class="bc-top"><span class="bc-ico">💵</span>مبيعات اليوم</div>
+                    <div class="bc-val">${fm(dSales)} ج</div>
+                    <div class="bc-sub">إجمالي المبيعات: ${fm(dGross)} ج | مرتجعات: ${fm(dReturns)} ج | الصافي: ${fm(dSales)} ج</div>
+                    <div class="bc-go">عرض سجل الفواتير ↗</div>
                 </div>
-                <div class="big-card c-pay" onclick="switchTab('tab-payments')">
-                    <div class="bc-top"><span class="bc-ico">🧾</span>المدفوعات</div>
-                    <div class="bc-val"><span data-sum="in+salepaid" data-unit=" ج">0 ج</span></div>
-                    <div class="bc-sub">مقبوضات الفترة • مصروفات: <span data-sum="exp" data-unit=" ج">0 ج</span></div>
-                    <div class="bc-go">عرض التفاصيل ◂</div>
+                <div class="big-card c-profit" onclick="switchTab('tab-profit')">
+                    <div class="bc-top"><span class="bc-ico">📈</span>أرباح اليوم</div>
+                    <div class="bc-val">${fm(profitToday)} ج</div>
+                    <div class="bc-sub">${ledger.hasData ? 'من قيود اليوم في الأستاذ' : 'من حساب الكمبيوتر وقت المزامنة'}</div>
+                    <div class="bc-go">تقرير الأرباح ↗</div>
                 </div>
                 <div class="big-card c-debt" onclick="switchTab('tab-debts')">
-                    <div class="bc-top"><span class="bc-ico">📒</span>المديونيات</div>
-                    <div class="bc-val">${fm(totalDebt)} ج</div>
-                    <div class="bc-sub">${debtors.length} عميل مدين • آجل غير مسدد: ${fm(pendingTotal)} ج</div>
-                    <div class="bc-go">عرض التفاصيل ◂</div>
+                    <div class="bc-top"><span class="bc-ico">👥</span>ديون السوق (لينا)</div>
+                    <div class="bc-val">${fm(receivables == null ? totalDebt : receivables)} ج</div>
+                    <div class="bc-sub">${fm0(debtors.length)} عميل مدين • آجل غير مسدد: ${fm(pendingTotal)} ج</div>
+                    <div class="bc-go">أعمار الديون ↗</div>
                 </div>
             </div>
             ${alerts.length ? `<div onclick="switchTab('tab-alerts')" style="cursor:pointer">${alertsHtml}</div>` : ''}
-            <div class="chart-card"><b style="color:#5A0817">📊 آخر 7 أيام (من بيانات المزامنة)</b><div id="chart7"></div></div>
             <div class="mini-row">
-                <div class="mini">💵 مبيعات اليوم<b>${fm(m.today_sales)} ج</b></div>
-                <div class="mini">🚚 سيارات مفتوحة<b>${fm(m.open_cars_count)}</b></div>
-                <div class="mini">📦 برانيك بالسوق<b>${fm(m.crates_in_market)}</b></div>
+                <div class="mini">💵 مبيعات اليوم<b>${fm(dSales)} ج</b></div>
+                <div class="mini">🚚 سيارات مفتوحة<b>${fm0(openCarsTotal)}</b></div>
+                <div class="mini">📦 برانيك بالسوق<b>${fm0(m.crates_in_market)}</b></div>
             </div>
-            <p class="note">المدفوعات تتغير حسب الفترة المختارة بالأعلى، وباقي الأرقام كما أرسلها برنامج الكمبيوتر.</p>
+            <div class="chart-card"><b style="color:#5A0817">📊 آخر 7 أيام (من بيانات المزامنة)</b><div id="chart7"></div></div>
+            <p class="note">رصيد الدرج وديون السوق وأرباح اليوم محسوبين من نفس أستاذ الكمبيوتر (lib/webdata.js) — نفس أرقام لوحة الديسكتوب.</p>
         </div>
 
         <!-- تفاصيل: الأرباح -->
@@ -4195,6 +4306,7 @@ td { white-space: nowrap; }
         </div>
 
         <div id="tab-settings" class="tab-content">
+<div class="act-row"><button type="button" class="btn" style="background:#2A040B" onclick="switchTab('tab-key')">🔑 كود الوكالة والاقتران</button><button type="button" class="btn" style="background:#2A040B" onclick="switchTab('tab-shop')">🧾 ضريبة القيمة المضافة</button><button type="button" class="btn" style="background:#2A040B" onclick="switchTab('tab-eta')">🧾 الفاتورة الإلكترونية</button><button type="button" class="btn" style="background:#2A040B" onclick="switchTab('tab-printer')">🖨️ إعدادات الطابعات</button><button type="button" class="btn" style="background:#2A040B" onclick="switchTab('tab-postingrules')">🧩 قواعد الترحيل</button><button type="button" class="btn" style="background:#2A040B" onclick="switchTab('tab-ai')">🤖 استوديو الذكاء الاصطناعي</button><button type="button" class="btn" style="background:#2A040B" onclick="switchTab('tab-dashprofits')">📈 أرباح لوحة المعلومات</button><button type="button" class="btn" style="background:#2A040B" onclick="switchTab('tab-customscreens')">📑 الدفاتر المخصصة</button></div>
             <div class="pg-head"><button type="button" class="back-btn" onclick="switchTab('tab-dash')">▸ الرئيسية</button><h3>⚙️ لوحة الإعدادات</h3></div>
             <div class="card">
                 <button type="button" class="btn" onclick="loadSettingsSummary()">تحديث</button>
@@ -4311,8 +4423,8 @@ td { white-space: nowrap; }
             <div class="pg-head"><button type="button" class="back-btn" onclick="switchTab('tab-dash')">▸ الرئيسية</button><h3>📈 الأرباح</h3></div>
             ${syncLine}
             <div class="tiles">
-                <div class="tile">صافي الربح (من الكمبيوتر)<b>${fm(m.net_profit)} ج</b></div>
-                <div class="tile">مبيعات اليوم<b>${fm(m.today_sales)} ج</b></div>
+                <div class="tile">أرباح اليوم (من الأستاذ)<b>${fm(profitToday)} ج</b></div>
+                <div class="tile">مبيعات اليوم (الصافي)<b>${fm(dSales)} ج</b></div>
                 <div class="tile">مبيعات الفترة<b data-sum="sale" data-unit=" ج">0 ج</b></div>
                 <div class="tile">عدد الفواتير<b data-cnt="sale">0</b></div>
                 <div class="tile red">مصروفات الفترة<b data-sum="exp" data-unit=" ج">0 ج</b></div>
@@ -4345,28 +4457,16 @@ td { white-space: nowrap; }
             <div id="rptState" style="margin-top:8px;font-size:13px;color:#666">اختار الفترة واضغط «تقرير الفترة». الأرقام بتيجي من حساب الكمبيوتر الرسمي، مش من صفوف المزامنة.</div>
             <div id="rptBody"></div>
         </div>
-        <h4 class="sec">كشف حساب (حساب الكمبيوتر الرسمي)</h4>
-        <div class="card" id="stmtPanel">
-            <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:end">
-                <label>الاسم <input type="text" id="stmtName" list="stmtParties" placeholder="اسم العميل أو المورد" oninput="stmtReset()" style="min-width:220px"></label>
-                <datalist id="stmtParties"></datalist>
-                <label style="display:flex;gap:6px;align-items:center"><input type="radio" name="stmtKind" id="stmtKindUnified" checked onchange="stmtReset()"> كشف موحد (عميل/مورد)</label>
-                <label style="display:flex;gap:6px;align-items:center"><input type="radio" name="stmtKind" id="stmtKindCustomer" onchange="stmtReset()"> كشف عميل</label>
-            </div>
-            <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:10px">
-                <label style="display:flex;gap:6px;align-items:center"><input type="radio" name="stmtRange" id="stmtRangeFull" checked onchange="stmtRangeChanged()"> كشف كامل - كل الحركات</label>
-                <label style="display:flex;gap:6px;align-items:center"><input type="radio" name="stmtRange" id="stmtRangePeriod" onchange="stmtRangeChanged()"> فترة محددة</label>
-                <label>من <input type="date" id="stmtFrom" disabled onchange="stmtReset()"></label>
-                <label>إلى <input type="date" id="stmtTo" disabled onchange="stmtReset()"></label>
-                <button type="button" class="btn" onclick="loadStatement()">عرض الكشف</button>
-            </div>
-            <div id="stmtState" style="margin-top:8px;font-size:13px;color:#666">اكتب اسم العميل أو المورد بالظبط، أو اختار من القايمة. الكشف بيتحسب على الكمبيوتر بنفس شاشة البيانات الأساسية، ومفيش أي رقم بيتحسب في الويب.</div>
-            <div id="stmtBody"></div>
+        <h4 class="sec">كشف حساب</h4>
+        <div class="card">
+            <p class="note" style="margin:0 0 8px">كشف الحساب بقى شاشة واحدة في قسم «٢) البيانات الأساسية» — نفس الشاشة اللي بتتفتح من زر «📑 كشف حساب موحد (عميل/مورد)» على الديسكتوب.</p>
+            <button type="button" class="submit-btn" style="width:auto" onclick="switchTab('tab-statement')">📑 فتح كشف الحساب</button>
         </div>
         </div>
         ` : ''}
         <!-- تفاصيل: الخزنة -->
         <div id="tab-treasury" class="tab-content" data-priv="1">
+<div class="act-row"><button type="button" class="btn" style="background:#2A040B" onclick="switchTab('tab-payments')">🧾 المدفوعات</button></div>
             <div class="pg-head"><button type="button" class="back-btn" onclick="switchTab('tab-dash')">▸ الرئيسية</button><h3>💰 الخزنة</h3></div>
             ${syncLine}
             <div class="tiles">
@@ -4378,7 +4478,7 @@ td { white-space: nowrap; }
             <h4 class="sec">🏦 الحسابات البنكية</h4>
             ${bankAccounts.length ? `<div class="tbl-wrap"><table><tr><th>البنك / الحساب</th><th>رقم الحساب</th><th>الرصيد</th></tr>${bankAccounts.map(b => `<tr><td><b>${esc(b.BankName || b.bankName)}</b> (${esc(b.AccountName || b.accountName)})</td><td>${esc(b.AccountNumber || b.accountNumber)}</td><td>${fm(b.Balance || b.balance)} ج</td></tr>`).join('')}</table></div>` : '<div class="empty">لا توجد حسابات بنكية مسجلة.</div>'}
             <h4 class="sec">🧾 الشيكات</h4>
-            ${checksTable(checks)}
+            ${checksTable(allChecks)}
             <button type="button" class="back-btn" style="margin-top:12px" onclick="switchTab('tab-exp')">عرض المصروفات وتسجيل مصروف ◂</button>
         </div>
 
@@ -4485,6 +4585,7 @@ td { white-space: nowrap; }
         <!-- 2. نقطة البيع وسلة الفواتير (POS) -->
         <!-- 2أ. فتح الوردية: نفس أمر shift.open على الكمبيوتر، مفيش وردية بتتفتح هنا -->
         <div id="tab-shift" class="tab-content">
+<div class="act-row"><button type="button" class="btn" style="background:#2A040B" onclick="switchTab('tab-shifthist')">🗂️ أرشيف الورديات</button></div>
             <div class="form-card">
                 <h3 style="margin-top:0;color:#5A0817;">🕘 الوردية: فتح وتقفيل من الويب</h3>
                 <p class="note" style="margin-top:0;">البيع والمصروفات والمشتريات وتوريد السيارات وميزان البسكول والبرانيك ما بيتسجلوش على الكمبيوتر غير لما يكون فيه وردية مفتوحة (ما عدا المدير). الفتح والتقفيل هنا بيتبعتوا للكمبيوتر كأوامر <b>shift.open</b> و <b>shift.close</b>، والكمبيوتر هو اللي بيحسب المتوقع والفرق ويقفل الوردية.</p>
@@ -4536,124 +4637,204 @@ td { white-space: nowrap; }
             </div>
         </div>
 
+        <!-- 2. نقطة البيع = POSCartWindow.xaml على الديسكتوب: نفس ترتيب الإدخال
+             (١ العميل ومديونيته — ٢ سيارة المورد — ٣ الصنف المتاح على السيارة — العدد/الوزن/السعر/الخصم)،
+             ونفس أعمدة السلة العشرة، ونفس بلوك الإجمالي (الإجمالي/طريقة الدفع/المستلم كاش والفكة/المتبقي آجل). -->
         <div id="tab-pos" class="tab-content">
             <div class="form-card">
-                <h3 style="margin-top:0;color:#5A0817;">🛒 إصدار فاتورة مبيعات سحابية</h3>
+                <h3 style="margin-top:0;color:#5A0817;">🛒 نقطة البيع وتحرير الفواتير</h3>
                 <form id="f-pos" onsubmit="handlePosSubmit(event)">
                     <div id="partiesNote" class="note" style="display:none;margin-bottom:8px;"></div>
-                    <label>العميل / المشتري</label>
-                    <select name="Customer" id="posCustSelect" required>
-                        <option value="عميل نقدي">عميل نقدي</option>
-                        ${customers.map(c => `<option value="${esc(getName(c))}">${esc(getName(c))} (مديونية: ${getBalance(c).toLocaleString()} ج)</option>`).join('')}
-                    </select>
 
-                    <label>سيارة المورد / الحمولة</label>
+                    <label>👤 1. العميل</label>
+                    <select name="Customer" id="posCustSelect" required onchange="posCustomerChanged()">
+                        <option value="عميل نقدي">عميل نقدي</option>
+                        ${customers.map(c => `<option value="${esc(getName(c))}" data-debt="${getBalance(c)}">${esc(getName(c))}</option>`).join('')}
+                    </select>
+                    <div class="debt-card"><span>المديونية وعهد البرانيك:</span><b id="posCustDebt">0.00 ج</b></div>
+
+                    <label>🚚 2. سيارة المورد / الحمولة</label>
                     <select name="LoadKey" id="posLoadSelect">
                         <option value="" data-supplier="">مبيعات مباشرة (بدون سيارة)</option>
                         ${loads.map(l => `<option value="${esc(getSupplier(l))} | ${esc(getVehicle(l))} | ${esc(getDate(l))}" data-supplier="${esc(getSupplier(l))}">${esc(getSupplier(l))} | ${esc(getVehicle(l))} (${esc(getItem(l))})</option>`).join('')}
                     </select>
 
-                    <label>الصنف</label>
-                    <select name="Item" id="posItemSelect" required>
+                    <label>3. الصنف المحمل بالسيارة: <span id="posAvailable" class="note" style="font-weight:800;color:#B91C1C;">متاح: 0</span></label>
+                    <select name="Item" id="posItemSelect" required onchange="posItemChanged()">
                         ${items.map(i => `<option value="${esc(getName(i))}" data-supplier="${esc(getSupplier(i))}" data-price="${getPrice(i)}">${esc(getName(i))} - [${esc(getSupplier(i))}]</option>`).join('')}
                     </select>
 
                     <div class="grid-2">
                         <div>
-                            <label>العدد (صناديق)</label>
+                            <label>درجة الفرز</label>
+                            <select name="Grade" id="posGrade">
+                                <option value="فرز أول ممتاز">فرز أول ممتاز</option>
+                                <option value="فرز أول">فرز أول</option>
+                                <option value="فرز ثاني">فرز ثاني</option>
+                                <option value="مرفوض">مرفوض</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label>نوع الوعاء</label>
+                            <select name="CrateType" id="posCrateType">
+                                <option value="برنيكة بلاستيك">برنيكة بلاستيك</option>
+                                <option value="صندوق خشب">صندوق خشب</option>
+                                <option value="كرتونة">كرتونة</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <div class="grid-2">
+                        <div>
+                            <label>العدد (الصناديق)</label>
                             <input type="number" name="Qty" id="posQty" value="0" step="1" oninput="calcPosTotal()" />
                         </div>
                         <div>
-                            <label>الوزن (كجم)</label>
+                            <label>الوزن القائم (كجم) <span id="posNetHint" class="note" style="font-weight:800;color:#15803D;">الصافي: 0 ك</span></label>
                             <input type="number" name="Weight" id="posWeight" value="0" step="0.1" oninput="calcPosTotal()" />
                         </div>
                     </div>
 
                     <div class="grid-2">
                         <div>
-                            <label>السعر (جنيه)</label>
+                            <label>السعر</label>
                             <input type="number" name="Price" id="posPrice" value="0" step="0.5" required oninput="calcPosTotal()" />
                             <div id="posPriceSource" class="note" style="margin-top:4px;"></div>
                         </div>
                         <div>
-                            <label>الخصم</label>
-                            <input type="number" name="Discount" id="posDisc" value="0" step="1" oninput="calcPosTotal()" />
+                            <label>الخصم للسطر (ج)</label>
+                            <input type="number" name="Discount" id="posDisc" value="0" step="0.5" oninput="calcPosTotal()" />
                         </div>
                     </div>
 
-                    <label>طريقة السداد</label>
-                    <select name="PaymentMethod" id="posPayMethod" onchange="calcPosTotal()">
+                    <div class="debt-card"><span>قيمة الصنف الحالي:</span><b id="posLineTotal">0.00 ج</b></div>
+
+                    <div class="act-row">
+                        <button type="submit" class="submit-btn">➕ إضافة صنف للفاتورة الحالية</button>
+                    </div>
+
+                    <h4 class="sec">📋 محتويات سلة الفاتورة الحالية</h4>
+                    <div class="tbl-wrap">
+                        <table id="posCartTable">
+                            <thead><tr>
+                                <th>#</th><th>الصنف/الفرز</th><th>بضاعة الوكالة</th><th>المورد</th><th>العدد</th>
+                                <th>الوزن الصافي</th><th>السعر</th><th>الخصم</th><th>الإجمالي</th><th>حذف</th>
+                            </tr></thead>
+                            <tbody id="posCartBody"><tr><td colspan="10" class="empty-cell">السلة فاضية — املأ الصنف والكمية واضغط «إضافة صنف للفاتورة الحالية».</td></tr></tbody>
+                        </table>
+                    </div>
+                    <div class="debt-card" style="background:#2A040B;color:#fff;border-color:#D4AF37;">
+                        <span>إجمالي السلة: <b id="posCartTotal" style="color:#D4AF37;">0.00 ج</b></span>
+                        <span id="posCartCount" style="font-size:12px;color:#C8B8B5;">0 صنف</span>
+                    </div>
+
+                    <h4 class="sec">💳 الإجمالي والدفع</h4>
+                    <div class="debt-card"><span>إجمالي الفاتورة:</span><b id="posTotalTxt">0.00 ج</b></div>
+                    <div id="posVatTxt" style="display:none;margin:6px 0;font-size:12.5px;font-weight:bold;color:#B45309;"></div>
+                    <label>طريقة الدفع</label>
+                    <select name="PaymentMethod" id="posPayMethod" onchange="posPayMethodChanged()">
                         <option value="نقدي (كاش)">نقدي (كاش)</option>
                         <option value="آجل على الحساب">آجل على الحساب</option>
                         <option value="إنستاباي (InstaPay)">إنستاباي (InstaPay)</option>
                         <option value="فودافون كاش / محفظة">فودافون كاش / محفظة</option>
                     </select>
-
-                    <div class="card" style="margin-top:12px;background:#FDF4DF;border-right-color:#D4AF37;">
-                        <div>الإجمالي المطلوب: <b id="posTotalTxt" style="font-size:18px;color:#5A0817;">0 ج</b></div>
-                        <div id="posVatTxt" style="display:none;margin-top:6px;font-size:12.5px;font-weight:bold;color:#B45309;"></div>
-                    </div>
-
-                    <div class="row-2" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;">
-                        <button type="submit" class="submit-btn" style="flex:1;min-width:200px;">➕ إضافة الصنف للسلة</button>
-                        <button type="button" class="submit-btn" style="flex:1;min-width:200px;background:#0D7857;border-color:#0D7857;" onclick="posSaveCart()">💾 حفظ الفاتورة (Enter)</button>
-                    </div>
-
-                    <div id="posCartBox" style="margin-top:14px;">
-                        <h4 style="margin:0 0 6px;color:#5A0817;font-size:14px;">🧺 سلة الفاتورة</h4>
-                        <div style="overflow-x:auto;">
-                            <table id="posCartTable" style="width:100%;border-collapse:collapse;font-size:12.5px;">
-                                <thead><tr>
-                                    <th style="background:#5A0817;color:#fff;padding:6px;">الصنف</th>
-                                    <th style="background:#5A0817;color:#fff;padding:6px;">المورد</th>
-                                    <th style="background:#5A0817;color:#fff;padding:6px;">العدد</th>
-                                    <th style="background:#5A0817;color:#fff;padding:6px;">الوزن</th>
-                                    <th style="background:#5A0817;color:#fff;padding:6px;">السعر</th>
-                                    <th style="background:#5A0817;color:#fff;padding:6px;">الإجمالي</th>
-                                    <th style="background:#5A0817;color:#fff;padding:6px;"></th>
-                                </tr></thead>
-                                <tbody id="posCartBody"><tr><td colspan="7" style="text-align:center;color:#8A6A70;padding:10px;">السلة فاضية — املأ الصنف والكمية واضغط «إضافة الصنف للسلة».</td></tr></tbody>
-                            </table>
+                    <div class="grid-2">
+                        <div>
+                            <label>المستلم كاش <span id="posChange" class="note" style="font-weight:800;color:#15803D;">الفكة: 0.00 ج</span></label>
+                            <input type="number" id="posPaid" value="0" step="0.5" oninput="posPaidChanged()" />
                         </div>
-                        <div class="card" style="margin-top:8px;background:#2A040B;color:#fff;border-right-color:#D4AF37;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
-                            <div>إجمالي السلة: <b id="posCartTotal" style="font-size:18px;color:#D4AF37;">0 ج</b></div>
-                            <div id="posCartCount" style="font-size:12px;color:#C8B8B5;">0 صنف</div>
+                        <div>
+                            <label>المتبقي (الباقي آجل)</label>
+                            <input type="text" id="posRemain" value="0.00 ج" readonly />
                         </div>
                     </div>
-                    <p class="note" style="margin:6px 0 0 0;">لو الكمبيوتر رد بأن مفيش وردية مفتوحة، افتح وردية من «🕘 فتح الوردية» في القائمة.</p>
+                    <label>بائع الأرضية</label>
+                    <input type="text" id="posSalesman" value="عام" />
+
+                    <div class="act-row">
+                        <button type="button" class="submit-btn" style="background:#0D7857;border-color:#0D7857;" onclick="posSaveCart()">💾 حفظ الفاتورة (Enter)</button>
+                    </div>
+                    <p class="note" style="margin:6px 0 0 0;">لو الكمبيوتر رد بأن مفيش وردية مفتوحة، افتح وردية من «⚡ عمليات الوردية» في الشريط العلوي.</p>
                 </form>
+            </div>
+
+            <h4 class="sec">🧾 الفواتير السابقة</h4>
+            <div class="tbl-wrap">
+                <table>
+                    <thead><tr><th>الفاتورة</th><th>التاريخ</th><th>العميل</th><th>بائع الأرضية</th><th>الدفع</th><th>الإجمالي</th><th>المدفوع</th><th>المتبقي</th><th>السيارة/الحمولة</th><th>مرتجع</th><th>ملغاة</th></tr></thead>
+                    <tbody id="posPrevBody">
+                        ${recentSales.slice(0, 40).map(x => `<tr><td><b>${esc(x.InvoiceNo || x.invoiceNo)}</b></td><td>${esc(String(x.Date || x.date || '').slice(0, 10))}</td><td>${esc(x.Customer || x.customer)}</td><td>${esc(x.Salesman || x.salesman || 'عام')}</td><td>${esc(x.PaymentMethod || x.paymentMethod || '')}</td><td>${fm(x.Value || x.value)}</td><td>${fm(x.PaidAmount || x.paidAmount)}</td><td>${fm(x.RemainingAmount || x.remainingAmount)}</td><td>${esc(x.LoadKey || x.loadKey || '')}</td><td>${(x.IsReturn === true || x.IsReturn === 1) ? '✔' : ''}</td><td></td></tr>`).join('')}
+                    </tbody>
+                </table>
             </div>
         </div>
 
-        <!-- 3. سجل المبيعات واليومية المفصلة -->
+        <!-- 3. سجل المبيعات = SalesRegisterWindow.xaml على الديسكتوب:
+             نفس الفلاتر (من/إلى/الصنف/المورد/العميل/السداد + بحث سريع)، ونفس الأعمدة الأربعتاشر
+             بنفس الترتيب، ونفس شريط الإجماليات تحت (العمليات/الصناديق/الوزن/المبيعات/المدفوع/المتبقي). -->
         <div id="tab-sales-reg" class="tab-content">
-            <div style="display:flex;justify-content:space-between;align-items:center;">
-                <h3 style="margin:0;">📋 سجل فواتير المبيعات</h3>
-                <span id="salesSummaryBadge" style="font-weight:bold;color:#5A0817;"></span>
+            <div class="pg-head"><h3>📋 سجل فواتير المبيعات واليومية الشاملة</h3><span id="salesSummaryBadge" style="font-weight:bold;color:#5A0817;"></span></div>
+            <div class="card">
+                <div class="filters-row">
+                    <label>من <input type="date" id="srFrom" onchange="renderSalesRegister()"></label>
+                    <label>إلى <input type="date" id="srTo" onchange="renderSalesRegister()"></label>
+                    <label>الصنف <select id="srItem" onchange="renderSalesRegister()"><option value="">الكل</option>${Array.from(new Set(recentSales.map(x => x.Item || x.item || '').filter(Boolean))).sort((a, b) => String(a).localeCompare(String(b), 'ar')).map(v => `<option value="${esc(v)}">${esc(v)}</option>`).join('')}</select></label>
+                    <label>المورد <select id="srSupplier" onchange="renderSalesRegister()"><option value="">الكل</option>${suppliers.map(x => `<option value="${esc(getName(x))}">${esc(getName(x))}</option>`).join('')}</select></label>
+                    <label>العميل <select id="srCustomer" onchange="renderSalesRegister()"><option value="">الكل</option>${customers.map(x => `<option value="${esc(getName(x))}">${esc(getName(x))}</option>`).join('')}</select></label>
+                    <label>السداد <select id="srPay" onchange="renderSalesRegister()"><option value="">الكل</option><option value="نقدي (كاش)">نقدي (كاش)</option><option value="آجل على الحساب">آجل على الحساب</option></select></label>
+                    <button type="button" class="btn" onclick="renderSalesRegister()">🔍 تصفية</button>
+                    <input type="text" id="srSearch" placeholder="بحث سريع: رقم فاتورة، عميل، صنف..." oninput="renderSalesRegister()" style="flex:1;min-width:160px" />
+                </div>
+                <div class="act-row">
+                    <button type="button" class="submit-btn" onclick="printOut('salesRegWrap','كشف اليومية المجمع (A5)')">📄 كشف اليومية المجمع (A5)</button>
+                    <button type="button" class="submit-btn" style="background:#0D7857" onclick="exportTableCsv('salesRegTable','sales')">📊 تصدير Excel</button>
+                    <button type="button" class="submit-btn" style="background:#2A040B" onclick="printOut('salesRegWrap','سجل المبيعات')">🖨️ طباعة</button>
+                </div>
             </div>
-            <table class="cards-m">
-                <thead>
-                    <tr><th>الفاتورة</th><th>التاريخ</th><th>العميل</th><th>الصنف</th><th>الوزن</th><th>الإجمالي</th><th>المدفوع</th><th>إجراء</th></tr>
-                </thead>
-                <tbody id="salesTableBody">
-                    ${recentSales.map(s => `
-                        <tr data-date="${esc((s.Date || s.date || '').slice(0, 10))}">
-                            <td data-label="الفاتورة"><b>${esc(s.InvoiceNo || s.invoiceNo)}</b></td>
-                            <td data-label="التاريخ">${esc(s.Date || s.date)}</td>
-                            <td data-label="العميل">${esc(s.Customer || s.customer)}</td>
-                            <td data-label="الصنف">${esc(s.Item || s.item)}</td>
-                            <td data-label="الوزن">${Number(s.Weight || s.weight || 0).toLocaleString()} ك</td>
-                            <td data-label="الإجمالي">${Number(s.Value || s.value || 0).toLocaleString()} ج</td>
-                            <td data-label="المدفوع">${Number(s.PaidAmount || s.paidAmount || 0).toLocaleString()} ج</td>
-                            <td data-label="إجراء"><button type="button" class="priv-only" style="background:#5A0817;color:#D4AF37;border:1px solid #D4AF37;border-radius:4px;padding:3px 8px;cursor:pointer;" onclick="editInvoice('${esc(s.InvoiceNo || s.invoiceNo)}')">✏️ تعديل</button> <button type="button" class="priv-only" style="background:#DC2626;color:white;border:none;border-radius:4px;padding:3px 8px;cursor:pointer;" onclick="deleteInvoiceAction('${esc(s.InvoiceNo || s.invoiceNo)}')">🗑️ حذف</button></td>
-                        </tr>
-                    `).join('')}
-                </tbody>
-            </table>
+            <div class="tbl-wrap" id="salesRegWrap">
+                <table id="salesRegTable">
+                    <thead><tr>
+                        <th>رقم الفاتورة</th><th>التاريخ</th><th>العميل</th><th>الصنف</th><th>المورد</th><th>الفرز</th>
+                        <th>العدد</th><th>الوزن</th><th>السعر</th><th>الإجمالي</th><th>المدفوع</th><th>المتبقي (آجل)</th>
+                        <th>طريقة الدفع</th><th>المحاسب</th><th>إجراء</th>
+                    </tr></thead>
+                    <tbody id="salesTableBody">${recentSales.slice(0, 50).map(x => {
+                        const no = String(x.InvoiceNo || x.invoiceNo || '');
+                        const isRet = (x.IsReturn === true || x.IsReturn === 1 || x.IsReturn === 'true');
+                        return `<tr data-date="${esc(String(x.Date || x.date || '').slice(0, 10))}">` +
+                            `<td><b${isRet ? ' style="color:#B91C1C"' : ''}>${esc(no)}</b>${isRet ? ' <span class="bdg red">مرتجع</span>' : ''}</td>` +
+                            `<td>${esc(String(x.Date || x.date || '').slice(0, 10))}</td>` +
+                            `<td>${esc(x.Customer || x.customer || '')}</td>` +
+                            `<td>${esc(x.Item || x.item || '')}</td>` +
+                            `<td>${esc(x.Supplier || x.supplier || '')}</td>` +
+                            `<td>${esc(x.Grade || x.grade || '')}</td>` +
+                            `<td>${fm0(x.Qty || x.qty)} ق</td>` +
+                            `<td>${(toN(x.Weight || x.weight)).toFixed(1)} ك</td>` +
+                            `<td>${fm(x.Price || x.price)} ج</td>` +
+                            `<td>${fm(x.Value || x.value)} ج</td>` +
+                            `<td>${fm(x.PaidAmount || x.paidAmount)} ج</td>` +
+                            `<td style="color:#B91C1C">${fm(x.RemainingAmount || x.remainingAmount)} ج</td>` +
+                            `<td>${esc(x.PaymentMethod || x.paymentMethod || '')}</td>` +
+                            `<td>${esc(x.CreatedBy || x.createdBy || '')}</td>` +
+                            `<td><button type="button" class="mini-btn priv-only" onclick="editInvoice('${esc(no)}')">✏️ تعديل</button> <button type="button" class="mini-btn red priv-only" onclick="deleteInvoiceAction('${esc(no)}')">🗑️ حذف</button></td>` +
+                            `</tr>`;
+                    }).join('')}</tbody>
+                </table>
+            </div>
+            <div class="tiles" id="salesTotals">
+                <div class="tile">العمليات<b id="srCount">0</b></div>
+                <div class="tile">إجمالي الصناديق<b id="srQty">0</b></div>
+                <div class="tile">إجمالي الوزن<b id="srWeight">0</b></div>
+                <div class="tile">المبيعات<b id="srValue">0.00 ج</b></div>
+                <div class="tile">المدفوع<b id="srPaid">0.00 ج</b></div>
+                <div class="tile red">المتبقي (الآجل)<b id="srRemain">0.00 ج</b></div>
+            </div>
+            <p class="note" id="srNote"></p>
         </div>
 
         <!-- 4. ساحة توريد السيارات -->
         <div id="tab-load" class="tab-content">
+<div class="act-row"><button type="button" class="btn" style="background:#2A040B" onclick="switchTab('tab-stock')">📦 جرد بضاعة الأرضية</button><button type="button" class="btn" style="background:#2A040B" onclick="switchTab('tab-settle')">🚛 تصفية سيارات الأمانة</button></div>
             <div class="form-card">
                 <h3 style="margin-top:0;color:#5A0817;">🚚 توريد وتنزيل سيارة بالأرضية</h3>
                 <div class="grid-2">
@@ -4753,48 +4934,86 @@ td { white-space: nowrap; }
             </table></div>
         </div>
 
-        <!-- 7. سندات التحصيل والمقبوضات -->
+        <!-- 7. سندات التحصيل = CollectionsWindow.xaml على الديسكتوب:
+             نفس التقسيم (نموذج السند على اليمين + دفتر السندات على الشمال)، ونفس الحقول
+             (العميل، المديونية الحالية، سداد فاتورة آجلة محددة، التاريخ، المبلغ، طريقة الدفع،
+             الملاحظات)، ونفس أعمدة الدفتر السبعة، ونفس أزرار الحفظ والطباعة. -->
         <div id="tab-col" class="tab-content">
-            <div class="form-card">
-                <h3 style="margin-top:0;color:#5A0817;">🧾 تسجيل سند قبض وتحصيل</h3>
-                <form onsubmit="handleColSubmit(event)">
-                    <label>العميل</label>
-                    <select name="Customer" id="colCust" required onchange="colPreview()">
-                        ${customers.map(c => `<option value="${esc(getName(c))}">${esc(getName(c))} (مديونية: ${getBalance(c).toLocaleString()} ج)</option>`).join('')}
-                    </select>
-                    <label>المبلغ المحصل (جنيه)</label>
-                    <input type="number" name="Amount" id="colAmount" step="1" required oninput="colPreview()" />
-                    <div id="colPreview" class="note" style="margin:6px 0 0;line-height:1.8;"></div>
-                    <label>طريقة الدفع</label>
-                    <select name="PaymentMethod">
-                        <option value="نقدي (كاش)">نقدي (كاش)</option>
-                        <option value="إنستاباي (InstaPay)">إنستاباي (InstaPay)</option>
-                        <option value="فودافون كاش / محفظة">فودافون كاش / محفظة</option>
-                    </select>
-                    <label>البيان / ملاحظات</label>
-                    <input type="text" name="Notes" value="سداد دفعة بالحساب" />
-                    <button type="submit" class="submit-btn">🧾 حفظ وتأكيد سند القبض</button>
-                </form>
-            </div>
+            <div class="split-2">
+                <div class="form-card">
+                    <h3 style="margin-top:0;color:#5A0817;">📝 تسجيل وسندات تحصيل النقدية</h3>
+                    <form onsubmit="handleColSubmit(event)">
+                        <label>العميل / التاجر</label>
+                        <select name="Customer" id="colCust" required onchange="colPreview()">
+                            ${customers.map(c => `<option value="${esc(getName(c))}">${esc(getName(c))} (مديونية: ${fm(getBalance(c))} ج)</option>`).join('')}
+                        </select>
 
-            <h3>سندات التحصيل المسجلة</h3>
-            <table>
-                <thead>
-                    <tr><th>رقم السند</th><th>التاريخ</th><th>العميل</th><th>المبلغ</th><th>طريقة الدفع</th><th>إجراء</th></tr>
-                </thead>
-                <tbody id="colTableBody">
-                    ${collections.map(c => `
-                        <tr data-date="${esc((c.Date || c.date || '').slice(0, 10))}">
-                            <td><b>${esc(c.ReceiptNo || c.receiptNo)}</b></td>
-                            <td>${esc(c.Date || c.date)}</td>
-                            <td>${esc(c.Customer || c.customer)}</td>
-                            <td>${Number(c.Amount || c.amount || 0).toLocaleString()} ج</td>
-                            <td>${esc(c.PaymentMethod || c.paymentMethod)}</td>
-                            <td><button type="button" class="priv-only" style="background:#DC2626;color:white;border:none;border-radius:4px;padding:3px 8px;cursor:pointer;" onclick="deleteColAction(${Number(c.Id || c.id || 0)}, '${esc(c.ReceiptNo || c.receiptNo)}')">🗑️ حذف</button></td>
-                        </tr>
-                    `).join('')}
-                </tbody>
-            </table>
+                        <div class="debt-card">
+                            <span>المديونية الحالية المستحقة:</span>
+                            <b id="colCurrentDebt">${fm(customers.length ? getBalance(customers[0]) : 0)} ج</b>
+                        </div>
+
+                        <label class="chk"><input type="checkbox" id="colSettleInv" style="width:auto;margin:0" onchange="toggleColSettle()" /> سداد لفاتورة آجلة محددة</label>
+                        <select id="colInvSelect" style="display:none">
+                            ${pendingInv.map(p => `<option value="${esc(p.invoiceNo)}">${esc(p.invoiceNo)} — ${esc(p.customer)} — متبقي ${fm(p.remaining)} ج</option>`).join('')}
+                        </select>
+
+                        <label>تاريخ السند</label>
+                        <input type="date" name="Date" id="colDate" value="${esc(logicalDay)}" />
+
+                        <label>المبلغ المحصل</label>
+                        <input type="number" name="Amount" id="colAmount" step="0.01" required oninput="colPreview()" />
+
+                        <label>طريقة الدفع</label>
+                        <select name="PaymentMethod">
+                            <option value="نقدي (كاش)">نقدي (كاش)</option>
+                            <option value="إنستاباي (InstaPay)">إنستاباي (InstaPay)</option>
+                            <option value="فودافون كاش / محفظة">فودافون كاش / محفظة</option>
+                            <option value="شيك بنكي">شيك بنكي</option>
+                        </select>
+
+                        <label>ملاحظات</label>
+                        <input type="text" name="Notes" value="سداد دفعة من الحساب القديم" />
+
+                        <div id="colPreview" class="note" style="margin:8px 0 0;line-height:1.8;"></div>
+                        <div class="act-row">
+                            <button type="submit" class="submit-btn">💾 حفظ السند فقط</button>
+                            <button type="button" class="submit-btn" style="background:#2A040B" onclick="printOut('colTableWrap','سند قبض')">🖨️ طباعة السند A5</button>
+                        </div>
+                    </form>
+                </div>
+
+                <div>
+                    <div class="card">
+                        <div class="filters-row">
+                            <label>من تاريخ <input type="date" id="colFrom" onchange="filterCollectionRows()"></label>
+                            <label>إلى <input type="date" id="colTo" onchange="filterCollectionRows()"></label>
+                            <button type="button" class="btn" onclick="filterCollectionRows()">🔍 فلترة</button>
+                            <button type="button" class="btn" style="background:#0D7857" onclick="exportTableCsv('colTable','collections')">📊 تصدير Excel</button>
+                        </div>
+                    </div>
+                    <h3 style="margin:6px 0">📋 سجل سندات ومقبوضات التحصيل</h3>
+                    <div class="tbl-wrap" id="colTableWrap">
+                        <table id="colTable">
+                            <thead><tr><th>رقم السند</th><th>التاريخ</th><th>العميل</th><th>المبلغ المحصل</th><th>طريقة الدفع</th><th>البيان</th><th>المحاسب المستلم</th><th>إجراء</th></tr></thead>
+                            <tbody id="colTableBody">
+                                ${collections.map(c => `
+                                    <tr data-date="${esc((c.Date || c.date || '').slice(0, 10))}">
+                                        <td><b>${esc(c.ReceiptNo || c.receiptNo)}</b></td>
+                                        <td>${esc(c.Date || c.date)}</td>
+                                        <td>${esc(c.Customer || c.customer)}</td>
+                                        <td>${fm(c.Amount || c.amount)} ج</td>
+                                        <td>${esc(c.PaymentMethod || c.paymentMethod)}</td>
+                                        <td>${esc(c.Notes || c.notes || '')}</td>
+                                        <td>${esc(c.CreatedBy || c.createdBy || '')}</td>
+                                        <td><button type="button" class="mini-btn red priv-only" onclick="deleteColAction(${Number(c.Id || c.id || 0)}, '${esc(c.ReceiptNo || c.receiptNo)}')">🗑️ حذف</button></td>
+                                    </tr>
+                                `).join('')}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
         </div>
 
         <!-- 8. الفواتير الآجلة والذمم -->
@@ -4805,6 +5024,7 @@ td { white-space: nowrap; }
 
         <!-- 9. الخزينة والمصروفات والرواتب -->
         <div id="tab-exp" class="tab-content">
+<div class="act-row"><button type="button" class="btn" style="background:#2A040B" onclick="switchTab('tab-pur')">📥 فواتير المشتريات</button></div>
             <div class="form-card">
                 <h3 style="margin-top:0;color:#5A0817;">💸 صرف وتسجيل مصروف</h3>
                 <form onsubmit="handleExpSubmit(event)">
@@ -4937,7 +5157,7 @@ td { white-space: nowrap; }
                     </tr>`).join('')}</tbody>
             </table></div>` : '<div class="empty">لا توجد حسابات بنكية مسجلة.</div>'}
             <h3>🧾 الشيكات (المتأخرة والقريبة تظهر بتنبيه)</h3>
-            ${checksTable(checks)}
+            ${checksTable(allChecks)}
         </div>
 
         <!-- 13. ميزان بسكول السيارات -->
@@ -4974,6 +5194,7 @@ td { white-space: nowrap; }
 
         <!-- 14. دليل الحسابات -->
         <div id="tab-master" class="tab-content">
+<div class="act-row"><button type="button" class="btn" style="background:#2A040B" onclick="switchTab('tab-statement')">📑 كشف حساب موحد (عميل/مورد)</button></div>
             <div class="form-card priv-only">
                 <h3 style="margin-top:0;color:#5A0817;">➕ إضافة عميل أو مورد</h3>
                 <form onsubmit="handlePartySubmit(event)">
@@ -5004,25 +5225,81 @@ td { white-space: nowrap; }
             </table></div>
         </div>
 
-        <!-- كشف حساب عميل / مورد -->
+        <!-- كشف الحساب = شاشة واحدة: الكشف الرسمي من الكمبيوتر أولاً (نفس أعمدة
+             UnifiedStatementRow: التاريخ/المستند/البيان/مدين/دائن/الرصيد/الحالة)،
+             ولو الكمبيوتر مش متصل بيتعرض كشف آخر مزامنة بنفس التقسيم. -->
         <div id="tab-statement" class="tab-content">
             <div class="form-card">
-                <h3 style="margin-top:0;color:#5A0817;">📄 كشف حساب</h3>
+                <h3 style="margin-top:0;color:#5A0817;">📑 كشف حساب موحد (عميل/مورد)</h3>
                 <div class="grid-2">
                     <div><label>النوع</label><select id="stType" onchange="fillStParties()"><option value="c">عميل</option><option value="s">مورد</option></select></div>
-                    <div><label>الاسم</label><select id="stName"></select></div>
+                    <div><label>الاسم</label><select id="stName" onchange="stmtReset()"></select></div>
                 </div>
                 <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:10px">
                     <span style="font-size:12px;font-weight:bold;color:#5A0817">الفترة:</span>
                     <button type="button" class="quick-btn" onclick="stPeriod(1)">اليوم</button>
                     <button type="button" class="quick-btn" onclick="stPeriod(2)">الشهر الحالي</button>
-                    <button type="button" class="quick-btn" onclick="stPeriod(0)">الكل</button>
+                    <button type="button" class="quick-btn" onclick="stPeriod(0)">كشف كامل</button>
                     <label>من <input type="date" id="stFrom" onchange="renderStatement()"></label>
                     <label>إلى <input type="date" id="stTo" onchange="renderStatement()"></label>
                 </div>
-                <button type="button" class="submit-btn" onclick="renderStatement()">عرض الكشف</button>
+                <div class="act-row">
+                    <button type="button" class="submit-btn" onclick="loadStatement()">📡 كشف من الكمبيوتر (رسمي)</button>
+                    <button type="button" class="submit-btn" style="background:#2A040B" onclick="printOut('stOut','كشف حساب')">🖨️ طباعة / PDF</button>
+                    <button type="button" class="submit-btn" style="background:#0D7857" onclick="exportTableCsv('stTable','statement')">📊 تصدير Excel</button>
+                </div>
+                <div id="stmtState" style="margin-top:8px;font-size:13px;color:#666">الكشف الرسمي بيتحسب على الكمبيوتر بنفس شاشة البيانات الأساسية. لو الكمبيوتر مش متصل، الشاشة بتعرض كشف آخر مزامنة تحته.</div>
             </div>
+            <div id="stmtBody"></div>
             <div id="stOut"></div>
+        </div>
+
+        <!-- قائمة التقارير = قسم «٤) التقارير» على الديسكتوب بنفس بنوده ووصف كل تقرير -->
+        <div id="tab-reports" class="tab-content">
+            <div class="pg-head"><h3>📊 التقارير</h3></div>
+            <div class="home-grid">
+                ${navModel.SECTIONS.find(x => x.id === 'reports').items.map(it => {
+                    const locked = deniedPages.has(it.lic);
+                    const allowed = !it.perm || sessPriv || sessPerms.includes(it.perm);
+                    const desc = {
+                        'tab-sales-reg': 'سجل كل فاتورة بسطورها وإجماليات الفترة والتحصيل.',
+                        'tab-ledger': 'ميزان المراجعة ودفتر الأستاذ للفترة.',
+                        'tab-ifrs': 'قائمة الدخل والمركز المالي بالمعايير المعتمدة.',
+                        'tab-settlements': 'مقاصة الأطراف وأعمار المديونيات والتسويات.',
+                        'tab-profit': 'تحليل الأرباح والنمو والإقفال الدوري.',
+                        'tab-crate': 'حركة الصناديق والبرانيك والرهن.',
+                    }[it.tab] || '';
+                    const click = locked ? `licenceNotice('${it.label}')` : (allowed ? `switchTab('${it.tab}')` : `toast('ليس لديك صلاحية فتح هذه الشاشة','err')`);
+                    return `<div class="big-card${locked ? ' nav-locked' : ''}" style="cursor:pointer" onclick="${click}">
+                        <div class="bc-top"><span class="bc-ico">${it.icon}</span>${esc(it.label)}${locked ? ' 🔒' : ''}</div>
+                        <div class="bc-sub" style="margin-top:6px">${esc(desc)}</div>
+                        <div class="bc-go">فتح التقرير ↗</div>
+                    </div>`;
+                }).join('')}
+            </div>
+        </div>
+
+        <!-- الأرصدة الافتتاحية: بند موجود في قائمة الديسكتوب؛ إدخالها على الويب لسه مش مبني -->
+        <div id="tab-opening" class="tab-content">
+            <div class="pg-head"><h3>🏦 الأرصدة الافتتاحية للعملاء والموردين</h3></div>
+            <div class="card">
+                <p class="note" style="margin:0 0 10px">إدخال الأرصدة الافتتاحية بيتم من شاشة الكمبيوتر «الأرصدة الافتتاحية». الشاشة دي على الويب لسه قيد الإنشاء — أي رصيد افتتاحي بيتسجل على الكمبيوتر بيظهر هنا فوراً في كشف حساب الطرف وفي أرصدة الشاشات.</p>
+                <button type="button" class="submit-btn" style="width:auto" onclick="switchTab('tab-master')">👥 فتح البيانات الأساسية</button>
+            </div>
+        </div>
+
+        <!-- الدفاتر والقوائم المخصصة (قسم Expander على الديسكتوب) -->
+        <div id="tab-customscreens" class="tab-content">
+            <div class="pg-head"><h3>📑 الدفاتر والقوائم المخصصة</h3></div>
+            <div class="tbl-wrap">
+                <table>
+                    <thead><tr><th>اسم الشاشة</th><th>نوع المعادلة</th><th>تأثر الخزينة</th></tr></thead>
+                    <tbody>
+                        ${(Array.isArray(customScreens) ? customScreens : []).map(c => `<tr><td><b>${esc(c.ScreenName || c.screenName || '')}</b></td><td>${esc(c.FormulaType || c.formulaType || '')}</td><td>${(c.AffectCash === true || c.AffectCash === 1) ? '✔' : ''}</td></tr>`).join('') || '<tr><td colspan="3" class="empty-cell">مفيش دفاتر مخصصة مسجلة على الكمبيوتر.</td></tr>'}
+                    </tbody>
+                </table>
+            </div>
+            <p class="note">إنشاء دفتر مخصص وإدخال حركاته بيتم من شاشة الكمبيوتر (الإعدادات ← شاشات مخصصة). القايمة هنا بتتحدّث مع كل مزامنة.</p>
         </div>
 
         <!-- ملخص اليوم -->
@@ -5109,6 +5386,9 @@ td { white-space: nowrap; }
     const PURS = ${jsonS(C_PUR)};
     const LOADS = ${jsonS(C_LOADS)};
     const CUSTS = ${jsonS(C_CUST)};
+    const PENDING = ${jsonS(PENDING_LIST)};
+    // بضاعة الأرضية للعميل: «متاح: n» جنب الصنف زي شاشة الديسكتوب
+    const STOCK = ${jsonS(floorStock.map(f => ({ item: f.Item || f.item || '', vehicle: f.Vehicle || f.vehicle || '', supplier: f.Supplier || f.supplier || '', qty: toN(f.QtyRemaining ?? f.qtyRemaining), weight: toN(f.WeightRemaining ?? f.weightRemaining) })))};
     const SUPPS = ${jsonS(C_SUPP)};
     let currentUser = JSON.parse(localStorage.getItem('mizan_staff_' + AGENCY_KEY) || 'null');
     let vehicleCargoItems = [];
@@ -5202,6 +5482,8 @@ td { white-space: nowrap; }
 
     syncScreenState();
     renderLockedActions();
+    // سجل المبيعات بيتبني في المتصفح من صفوف المزامنة بنفس أعمدة الديسكتوب
+    try { renderSalesRegister(); } catch (e) { /* الشاشة لسه مخفية */ }
     // ملاحظة الدخول للعرض فقط: الدخول بيعيد تحميل الصفحة، فالملاحظة بتتنقل عبر sessionStorage.
     (function () {
         const note = sessionStorage.getItem('mizan_login_note');
@@ -5330,8 +5612,153 @@ function switchTab(tabId) {
             loadLoadProfit();
         }
         if (tabId === 'tab-log') loadActivity();
+        if (tabId === 'tab-sales-reg') renderSalesRegister();
+        if (tabId === 'tab-pos') { try { posCustomerChanged(); posItemChanged(); posCartRender(); } catch (e) {} }
+        if (tabId === 'tab-customscreens') loadCustomScreens();
         // تمريرة التنسيق على الشاشة اللي اتفتحت: جداول بسكرول، وحالات فاضية واضحة.
         try { polishScreen(target || document); } catch (e) { /* التنسيق مايوقفش الشاشة */ }
+    }
+
+    // ===== الشريط العلوي =====
+    function goHome() {
+        document.querySelectorAll('.tab-content').forEach(el => el.classList.remove('active'));
+        var home = document.getElementById('tab-dash');
+        if (home) home.classList.add('active');
+        document.querySelectorAll('.nav-item').forEach(el => el.classList.remove('active'));
+        document.getElementById('topTitle').textContent = '🏠 الرئيسية';
+        closeDrawer();
+        window.scrollTo(0, 0);
+        try { history.replaceState(null, '', '#tab-dash'); } catch (e) {}
+    }
+
+    // أزرار الشريط العلوي (فاتورة/تغذية/إشعارات/واتساب): نفس بوابة القائمة — الترخيص أولاً.
+    function topAction(tabId, licenceKey, label) {
+        if (licenceKey && LICENCE_DENIED.indexOf(licenceKey) >= 0) { licenceNotice(label); return; }
+        switchTab(tabId);
+    }
+
+    function toggleShiftMenu(ev) {
+        if (ev) ev.stopPropagation();
+        var m = document.getElementById('shiftMenu');
+        if (m) m.classList.toggle('open');
+    }
+
+    // تجميد اليومية وترحيلها: بينفذهم الكمبيوتر (نفس أوامر شاشة عمليات الوردية).
+    function shiftAction(action, licenceKey, label) {
+        var m = document.getElementById('shiftMenu');
+        if (m) m.classList.remove('open');
+        if (licenceKey && LICENCE_DENIED.indexOf(licenceKey) >= 0) { licenceNotice(label); return; }
+        if (action === 'logout') { handleLogout(); return; }
+        toast('«' + label + '» بتتنفذ من برنامج الكمبيوتر — نفس الشاشة هناك', false);
+    }
+
+    document.addEventListener('click', function (e) {
+        var m = document.getElementById('shiftMenu');
+        if (m && m.classList.contains('open') && !e.target.closest('.tb-menu-wrap')) m.classList.remove('open');
+    });
+
+    // فتح الشاشة من الرابط (#tab-...): نفس بوابة الصلاحية والترخيص، فشاشة مقفولة
+    // ما تتفتحش من لينك مباشر ولا من عنوان الصفحة.
+    function openFromHash() {
+        var h = String(location.hash || '').replace(/^#/, '');
+        if (!h || h === 'tab-dash') return;
+        if (!document.getElementById(h)) return;
+        if (LIC_LOCKED_TABS[h]) { licenceNotice(LIC_LOCKED_LABELS[h] || 'الشاشة دي'); goHome(); return; }
+        var target = document.getElementById(h);
+        if (target && target.getAttribute('data-priv') === '1' && !isPriv()) { toast('هذه الشاشة متاحة للمدير فقط', false); goHome(); return; }
+        switchTab(h);
+    }
+    window.addEventListener('hashchange', openFromHash);
+    window.addEventListener('load', openFromHash);
+
+    // ===== سجل المبيعات (SalesRegisterWindow على الديسكتوب) =====
+    // الفلترة والجمع في المتصفح على نفس صفوف المزامنة: نفس أعمدة الشاشة وأرقامها.
+    var SR_LIMIT = 800;
+    function renderSalesRegister() {
+        var body = document.getElementById('salesTableBody');
+        if (!body) return;
+        var from = (document.getElementById('srFrom') || {}).value || '';
+        var to = (document.getElementById('srTo') || {}).value || '';
+        var item = (document.getElementById('srItem') || {}).value || '';
+        var sup = (document.getElementById('srSupplier') || {}).value || '';
+        var cust = (document.getElementById('srCustomer') || {}).value || '';
+        var pay = (document.getElementById('srPay') || {}).value || '';
+        var q = String((document.getElementById('srSearch') || {}).value || '').trim().toLowerCase();
+
+        var rows = SALES.filter(function (s) {
+            if (from && s.d < from) return false;
+            if (to && s.d > to) return false;
+            if (item && s.i !== item) return false;
+            if (sup && s.su !== sup) return false;
+            if (cust && s.c !== cust) return false;
+            if (pay && s.pm !== pay) return false;
+            if (q) {
+                var hay = (s.n + ' ' + s.c + ' ' + s.i + ' ' + s.su + ' ' + s.ve).toLowerCase();
+                if (hay.indexOf(q) < 0) return false;
+            }
+            return true;
+        });
+
+        var tQty = 0, tW = 0, tV = 0, tP = 0, tR = 0;
+        var shown = rows.slice(0, SR_LIMIT);
+        body.innerHTML = shown.length ? shown.map(function (s) {
+            tQty += s.q; tW += s.w; tV += s.v; tP += s.p; tR += s.r;
+            var no = esc(s.n).replace(/'/g, '');
+            return '<tr data-date="' + s.d + '">' +
+                '<td><b' + (s.rt ? ' style="color:#B91C1C"' : '') + '>' + esc(s.n) + '</b>' + (s.rt ? ' <span class="bdg red">مرتجع</span>' : '') + '</td>' +
+                '<td>' + esc(s.d) + '</td>' +
+                '<td>' + esc(s.c) + '</td>' +
+                '<td>' + esc(s.i) + '</td>' +
+                '<td>' + esc(s.su) + '</td>' +
+                '<td>' + esc(s.gr) + '</td>' +
+                '<td>' + fmt0(s.q) + ' ق</td>' +
+                '<td>' + (Number(s.w) || 0).toFixed(1) + ' ك</td>' +
+                '<td>' + fmt(s.pr) + ' ج</td>' +
+                '<td>' + fmt(s.v) + ' ج</td>' +
+                '<td>' + fmt(s.p) + ' ج</td>' +
+                '<td style="color:#B91C1C">' + fmt(s.r) + ' ج</td>' +
+                '<td>' + esc(s.pm) + '</td>' +
+                '<td>' + esc(s.by) + '</td>' +
+                '<td><button type="button" class="mini-btn priv-only" onclick="editInvoice(\\'' + no + '\\')">✏️ تعديل</button> ' +
+                '<button type="button" class="mini-btn red priv-only" onclick="deleteInvoiceAction(\\'' + no + '\\')">🗑️ حذف</button></td>' +
+                '</tr>';
+        }).join('') : '<tr><td colspan="15" class="empty-cell">مفيش فواتير في الفترة دي.</td></tr>';
+
+        // الإجماليات على كل الصفوف المفلترة مش المعروضة بس
+        rows.forEach(function (s) { if (shown.indexOf(s) >= 0) return; tQty += s.q; tW += s.w; tV += s.v; tP += s.p; tR += s.r; });
+        var set = function (id, v) { var el = document.getElementById(id); if (el) el.textContent = v; };
+        set('srCount', fmt0(rows.length));
+        set('srQty', fmt0(tQty));
+        set('srWeight', (tW || 0).toFixed(1));
+        set('srValue', fmt(tV) + ' ج');
+        set('srPaid', fmt(tP) + ' ج');
+        set('srRemain', fmt(tR) + ' ج');
+        set('salesSummaryBadge', fmt0(rows.length) + ' عملية • ' + fmt(tV) + ' ج');
+        var note = document.getElementById('srNote');
+        if (note) note.textContent = rows.length > shown.length
+            ? ('بيظهر أول ' + SR_LIMIT + ' صف من ' + fmt0(rows.length) + ' — ضيّق الفترة أو اختار صنف/عميل عشان تشوف الباقي.')
+            : ('الإجماليات محسوبة على ' + fmt0(rows.length) + ' عملية في الفترة المختارة.');
+        if (typeof updateSummaries === 'function') { try { updateSummaries(); } catch (e) {} }
+    }
+
+    // تصدير الجدول المعروض كـ CSV يفتح في Excel (بنفس أعمدة الشاشة)
+    function exportTableCsv(tableId, name) {
+        var t = document.getElementById(tableId);
+        if (!t) return;
+        var lines = [];
+        t.querySelectorAll('tr').forEach(function (tr) {
+            var cells = [];
+            tr.querySelectorAll('th,td').forEach(function (c) {
+                if (c.querySelector('button')) return;
+                cells.push('"' + String(c.textContent || '').replace(/"/g, '""').trim() + '"');
+            });
+            if (cells.length) lines.push(cells.join(','));
+        });
+        var blob = new Blob(['\ufeff' + lines.join('\\r\\n')], { type: 'text/csv;charset=utf-8' });
+        var a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = (name || 'export') + '-' + TODAY_C + '.csv';
+        document.body.appendChild(a); a.click(); document.body.removeChild(a);
     }
 
     function updateSummaries() {
@@ -5441,19 +5868,85 @@ function switchTab(tabId) {
     }
 
     function calcPosTotal() {
-        const w = parseFloat(document.getElementById('posWeight').value) || 0;
-        const q = parseFloat(document.getElementById('posQty').value) || 0;
-        const p = parseFloat(document.getElementById('posPrice').value) || 0;
-        const d = parseFloat(document.getElementById('posDisc').value) || 0;
+        const w = parseFloat((document.getElementById('posWeight') || {}).value) || 0;
+        const q = parseFloat((document.getElementById('posQty') || {}).value) || 0;
+        const p = parseFloat((document.getElementById('posPrice') || {}).value) || 0;
+        const d = parseFloat((document.getElementById('posDisc') || {}).value) || 0;
         const base = w > 0 ? w : q;
-        const tot = Math.max(0, (base * p) - d);
-        const vat = vatOn(tot);
-        document.getElementById('posTotalTxt').textContent = Math.round(tot + vat).toLocaleString() + ' ج';
+        const line = Math.max(0, (base * p) - d);
+        const lt = document.getElementById('posLineTotal');
+        if (lt) lt.textContent = fmt(line) + ' ج';
+        const nh = document.getElementById('posNetHint');
+        if (nh) nh.textContent = 'الصافي: ' + (Number(w) || 0).toFixed(1) + ' ك';
+        // إجمالي الفاتورة = إجمالي السلة + ضريبة المحل (لو مفعّلة)
+        const cartTotal = posCart.reduce(function (a, l) { return a + (Number(l.Value) || 0); }, 0);
+        const vat = vatOn(cartTotal);
+        const gross = cartTotal + vat;
+        const tt = document.getElementById('posTotalTxt');
+        if (tt) tt.textContent = fmt(gross) + ' ج';
         const vt = document.getElementById('posVatTxt');
         if (vt) {
             vt.style.display = vat > 0 ? 'block' : 'none';
-            vt.textContent = vat > 0 ? ('منها ضريبة قيمة مضافة ' + SHOP_VAT.rate + '% = ' + vat.toLocaleString() + ' ج (الصافي ' + Math.round(tot).toLocaleString() + ' ج)') : '';
+            vt.textContent = vat > 0 ? ('منها ضريبة قيمة مضافة ' + SHOP_VAT.rate + '% = ' + fmt(vat) + ' ج (الصافي ' + fmt(cartTotal) + ' ج)') : '';
         }
+        posPaidChanged();
+    }
+
+    // المستلم كاش / الفكة / المتبقي آجل — نفس بلوك الدفع على الديسكتوب
+    function posPayMethodChanged() {
+        var pm = (document.getElementById('posPayMethod') || {}).value || '';
+        var paid = document.getElementById('posPaid');
+        if (!paid) return;
+        var gross = posCartGross();
+        if (pm.indexOf('نقدي') === 0) paid.value = Number(gross).toFixed(2);
+        else if (pm.indexOf('آجل') === 0) paid.value = '0';
+        posPaidChanged();
+    }
+
+    function posCartGross() {
+        var cartTotal = posCart.reduce(function (a, l) { return a + (Number(l.Value) || 0); }, 0);
+        return cartTotal + vatOn(cartTotal);
+    }
+
+    function posPaidChanged() {
+        var gross = posCartGross();
+        var paid = parseFloat((document.getElementById('posPaid') || {}).value) || 0;
+        var rem = document.getElementById('posRemain');
+        var ch = document.getElementById('posChange');
+        var remaining = Math.max(0, gross - paid);
+        if (rem) rem.value = fmt(remaining) + ' ج';
+        if (ch) ch.textContent = 'الفكة: ' + fmt(Math.max(0, paid - gross)) + ' ج';
+    }
+
+    // تغيير العميل: بيحدّث كارت المديونية (نفس كارت العميل على الديسكتوب)
+    function posCustomerChanged() {
+        var sel = document.getElementById('posCustSelect');
+        var box = document.getElementById('posCustDebt');
+        if (!sel || !box) return;
+        var opt = sel.options[sel.selectedIndex];
+        var debt = opt ? Number(opt.getAttribute('data-debt')) || 0 : 0;
+        box.textContent = fmt(debt) + ' ج';
+        box.style.color = debt > 0 ? '#DC2626' : '#15803D';
+    }
+
+    // تغيير الصنف: بيوري المتاح من نفس الصنف على الحمولة المختارة
+    function posItemChanged() {
+        var sel = document.getElementById('posItemSelect');
+        var loadSel = document.getElementById('posLoadSelect');
+        var out = document.getElementById('posAvailable');
+        if (!sel || !out) return;
+        var item = sel.value;
+        var loadKey = loadSel ? loadSel.value : '';
+        var veh = loadKey.split(' | ')[1] || '';
+        var avail = 0;
+        try {
+            (STOCK || []).forEach(function (f) {
+                if (String(f.item) !== String(item)) return;
+                if (veh && String(f.vehicle) !== String(veh)) return;
+                avail += Number(f.qty || 0);
+            });
+        } catch (e) { avail = 0; }
+        out.textContent = 'متاح: ' + fmt0(avail);
     }
 
     // ===== اقتراح السعر: نفس قواعد الكمبيوتر (آخر سعر بيع للعميل > مستوى سعره > سعر الصنف) =====
@@ -5623,7 +6116,9 @@ function switchTab(tabId) {
     // البند اللي موجود على الكمبيوتر ولسه مش متاح للكتابة هنا — رسالة مختلفة عن رسالة الترخيص.
     var READ_ONLY_MSG = 'هتبقى متاحة في التحديثات الجاية';
     var LIC_LOCKED_TABS = ${JSON.stringify(lockedTabsJs)};
-    var LIC_LOCKED_LABELS = ${JSON.stringify(Object.fromEntries(NAV.flatMap(g => g.items).filter(it => licLockedTab(it[0])).map(it => [it[0], String(it[2])]).concat([[ 'tab-day', 'ملخص اليوم' ], [ 'tab-loadprofit', 'ربح السيارات' ]] )))};
+    // بنود الترخيص المقفولة للوكالة دي (نفس اللي السيرفر بيرفضها في الأوامر) — بيستخدمها شريط الأدوات.
+    var LICENCE_DENIED = ${JSON.stringify(deniedActionKeys)};
+    var LIC_LOCKED_LABELS = ${JSON.stringify(Object.fromEntries(NAV.flatMap(g => g.items).filter(it => it.locked).map(it => [it.tab, it.label]).concat([['tab-day', 'ملخص اليوم']])))};
     function licenceNotice(name) {
         toast('«' + name + '» مش ضمن اتفاق الترخيص الحالي. ' + LICENCE_UPGRADE_MSG, false);
     }
@@ -5636,7 +6131,9 @@ function switchTab(tabId) {
         toastTimer = setTimeout(function () { t.style.display = 'none'; }, 4500);
     }
     function uid() { return Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10); }
-    function fmt(n) { return (Number(n) || 0).toLocaleString('en-US'); }
+    // المبالغ بخانتين عشريتين زي N2 على الديسكتوب (كانت بتتقرب لعدد صحيح فالأرقام تختلف عن الكمبيوتر).
+    function fmt(n) { var v = Number(n) || 0; return v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+    function fmt0(n) { return (Number(n) || 0).toLocaleString('en-US'); }
     function forceLogout() { currentUser = null; localStorage.removeItem('mizan_staff_' + AGENCY_KEY); syncScreenState(); }
 
     // ===== الإرسال: حماية من الضغط المزدوج + طابور عدم الاتصال =====
@@ -6131,20 +6628,17 @@ function switchTab(tabId) {
         return stmtParties;
     }
     async function loadStatement() {
-        var nameEl = document.getElementById('stmtName');
-        var name = nameEl ? nameEl.value.trim() : '';
+        // شاشة الكشف واحدة: النوع والاسم من نفس كنترولات الشاشة (عميل/مورد + الاسم + الفترة).
+        var nameEl = document.getElementById('stName') || document.getElementById('stmtName');
+        var name = nameEl ? String(nameEl.value || '').trim() : '';
         var seq = ++stmtSeq;
-        if (!name) { stmtSay('اكتب اسم العميل أو المورد الأول.', '#b00'); return; }
-        if (!currentUser || !currentUser.ops_token || !currentUser.token) { stmtSay('الحساب ده مش مربوط بمستخدم على الكمبيوتر، فمفيش كشف.', '#b00'); return; }
-        var isCustomer = !!(document.getElementById('stmtKindCustomer') || {}).checked;
-        var per = !!(document.getElementById('stmtRangePeriod') || {}).checked;
-        var from = '', to = '';
-        if (per) {
-            from = (document.getElementById('stmtFrom') || {}).value || '';
-            to = (document.getElementById('stmtTo') || {}).value || '';
-            if (!from || !to) { stmtSay('حدد بداية الفترة ونهايتها، أو اختار «كشف كامل».', '#b00'); return; }
-            if (from > to) { stmtSay('بداية الفترة بعد نهايتها.', '#b00'); return; }
-        }
+        if (!name) { stmtSay('اختار اسم العميل أو المورد الأول.', '#b00'); return; }
+        if (!currentUser || !currentUser.ops_token || !currentUser.token) { stmtSay('الحساب ده مش مربوط بمستخدم على الكمبيوتر، فمفيش كشف رسمي. الكشف تحت من آخر مزامنة.', '#b00'); return; }
+        var isCustomer = String((document.getElementById('stType') || {}).value || 'c') === 'c';
+        var from = (document.getElementById('stFrom') || {}).value || '';
+        var to = (document.getElementById('stTo') || {}).value || '';
+        var per = !!(from && to);
+        if (per && from > to) { stmtSay('بداية الفترة بعد نهايتها.', '#b00'); return; }
         stmtSay('بيتم قراءة الكشف من الكمبيوتر…');
         var parties = await stmtLoadParties();
         if (seq !== stmtSeq) return;
@@ -6182,7 +6676,11 @@ function switchTab(tabId) {
         sections.forEach(function (sec) {
             if (!sec.rows || !sec.rows.length) return;
             if (sec.title) html += '<h4 class="sec" style="margin:10px 0 4px">' + esc(sec.title) + '</h4>';
-            var cols = Object.keys(sec.rows[0] || {});
+            var allCols = Object.keys(sec.rows[0] || {});
+            // ترتيب الأعمدة زي الديسكتوب: التاريخ / المستند / البيان / مدين / دائن / الرصيد / الحالة
+            var ORDER = ['Date', 'DocNo', 'Description', 'Debit', 'Credit', 'RunningBalance', 'BalanceStatus', 'Role'];
+            var cols = ORDER.filter(function (c) { return allCols.indexOf(c) >= 0; })
+                .concat(allCols.filter(function (c) { return ORDER.indexOf(c) < 0; }));
             // عرض أدنى للجدول + تمرير أفقي: الأعمدة ما تتكبسش على الموبايل فالتاريخ يتقطع
             html += '<div class="tbl-wrap"><table style="min-width:640px"><thead><tr>' + cols.map(function (c) { return '<th style="white-space:nowrap">' + esc(STMT_LABELS[c] || c) + '</th>'; }).join('') + '</tr></thead><tbody>';
             sec.rows.slice(0, 300).forEach(function (r) {
@@ -6394,23 +6892,27 @@ function posCartRender() {
     var body = document.getElementById('posCartBody');
     if (!body) return;
     if (!posCart.length) {
-        body.innerHTML = '<tr><td colspan="7" style="text-align:center;color:#8A6A70;padding:10px;">السلة فاضية — املأ الصنف والكمية واضغط «إضافة الصنف للسلة».</td></tr>';
+        body.innerHTML = '<tr><td colspan="10" class="empty-cell">السلة فاضية — املأ الصنف والكمية واضغط «إضافة صنف للفاتورة الحالية».</td></tr>';
     } else {
         body.innerHTML = posCart.map(function (l, i) {
             return '<tr>' +
-                '<td style="text-align:right;padding:6px;border-bottom:1px solid #E5D6D2;">' + esc(l.Item) + '</td>' +
-                '<td style="text-align:right;padding:6px;border-bottom:1px solid #E5D6D2;font-size:11.5px;color:#5A3A40;">' + esc(l.Supplier || 'عام') + '</td>' +
-                '<td style="text-align:center;padding:6px;border-bottom:1px solid #E5D6D2;">' + (l.Qty || 0) + '</td>' +
-                '<td style="text-align:center;padding:6px;border-bottom:1px solid #E5D6D2;">' + (l.Weight || 0) + '</td>' +
-                '<td style="text-align:center;padding:6px;border-bottom:1px solid #E5D6D2;">' + (l.Price || 0) + '</td>' +
-                '<td style="text-align:center;padding:6px;border-bottom:1px solid #E5D6D2;font-weight:bold;">' + ((l.Value || 0)).toLocaleString() + '</td>' +
-                '<td style="text-align:center;padding:6px;border-bottom:1px solid #E5D6D2;"><button type="button" class="quick-btn" onclick="posCartRemove(' + i + ')">🗑️</button></td>' +
+                '<td style="text-align:center">' + (i + 1) + '</td>' +
+                '<td><b>' + esc(l.Item) + '</b>' + (l.Grade ? '<div style="font-size:11px;color:#5A3A40">' + esc(l.Grade) + '</div>' : '') + '</td>' +
+                '<td style="text-align:center">' + (l.AgencyGoods ? '✔' : '') + '</td>' +
+                '<td>' + esc(l.Supplier || 'عام') + '</td>' +
+                '<td style="text-align:center">' + fmt0(l.Qty) + ' ق</td>' +
+                '<td style="text-align:center">' + (Number(l.Weight) || 0).toFixed(1) + ' ك</td>' +
+                '<td style="text-align:center">' + fmt(l.Price) + '</td>' +
+                '<td style="text-align:center">' + fmt(l.Discount) + '</td>' +
+                '<td style="text-align:center;font-weight:bold">' + fmt(l.Value) + '</td>' +
+                '<td style="text-align:center"><button type="button" class="mini-btn red" onclick="posCartRemove(' + i + ')">🗑️</button></td>' +
                 '</tr>';
         }).join('');
     }
     var total = posCart.reduce(function (a, l) { return a + (l.Value || 0); }, 0);
-    var t = document.getElementById('posCartTotal'); if (t) t.textContent = total.toLocaleString() + ' ج';
-    var c = document.getElementById('posCartCount'); if (c) c.textContent = posCart.length + ' صنف';
+    var t = document.getElementById('posCartTotal'); if (t) t.textContent = fmt(total) + ' ج';
+    var c = document.getElementById('posCartCount'); if (c) c.textContent = fmt0(posCart.length) + ' صنف';
+    calcPosTotal();
 }
 function posCartRemove(i) { posCart.splice(i, 1); posCartRender(); }
 
@@ -6431,8 +6933,14 @@ function handlePosSubmit(e) {
         const selectedItemOpt = itemSelect.options[itemSelect.selectedIndex];
         const supplierName = selectedItemOpt.getAttribute('data-supplier') || 'عام';
 
+        const gradeEl = document.getElementById('posGrade');
+        const crateEl = document.getElementById('posCrateType');
         posCart.push({
             Item: f.Item.value,
+            Grade: gradeEl ? gradeEl.value : '',
+            CrateType: crateEl ? crateEl.value : '',
+            // بضاعة الوكالة = الصنف اللي على حمولة الوكالة نفسها (اختيار سيارة يعني بضاعة أمانة)
+            AgencyGoods: !!(f.LoadKey.value && String(f.LoadKey.value).trim()),
             Supplier: supplierName,
             LoadKey: f.LoadKey.value,
             Qty: q,
@@ -6456,12 +6964,18 @@ function handlePosSubmit(e) {
         const isCash = f.PaymentMethod.value.includes('نقدي') || f.Customer.value === 'عميل نقدي';
         const posVat = vatOn(total);
         const gross = total + posVat;
+        // المستلم كاش: اللي المستخدم كتبه في خانة «المستلم كاش» (زي الديسكتوب)، والافتراضي إجمالي الفاتورة
+        const paidEl = document.getElementById('posPaid');
+        const typed = paidEl ? (parseFloat(paidEl.value) || 0) : 0;
+        const paid = isCash ? (typed > 0 ? Math.min(typed, gross) : gross) : 0;
+        const salesmanEl = document.getElementById('posSalesman');
         const data = {
             Customer: f.Customer.value,
             LoadKey: f.LoadKey.value,
             PaymentMethod: f.PaymentMethod.value,
-            PaidAmount: isCash ? gross : 0,
-            RemainingAmount: isCash ? 0 : gross,
+            Salesman: salesmanEl && salesmanEl.value ? salesmanEl.value : 'عام',
+            PaidAmount: paid,
+            RemainingAmount: Math.max(0, gross - paid),
             Items: posCart
         };
         const ok = await sendAction('SALE_INVOICE', data);
@@ -6479,29 +6993,78 @@ function colPreview() {
     var sel = document.getElementById('colCust');
     var box = document.getElementById('colPreview');
     var amtEl = document.getElementById('colAmount');
+    var debtEl = document.getElementById('colCurrentDebt');
     if (!sel || !box) return;
     var name = sel.value, amount = parseFloat(amtEl && amtEl.value) || 0;
     var debt = 0;
     try { (CUSTS || []).forEach(function (c) { if (c.n === name) debt = Number(c.b) || 0; }); } catch (e) { debt = 0; }
+    // المديونية الحالية: نفس رقم كارت العميل على الديسكتوب (من معادلة العرض، مش عمود مخزّن)
+    if (debtEl) debtEl.textContent = fmt(debt) + ' ج';
     var after = debt - amount;
-    var txt = 'هيتحصل ' + amount.toLocaleString() + ' ج من ' + name + '<br>المديونية قبل السند: ' + debt.toLocaleString() + ' ج — بعد السند: ' + after.toLocaleString() + ' ج';
+    var txt = 'هيتحصل ' + fmt(amount) + ' ج من ' + name + '<br>المديونية قبل السند: ' + fmt(debt) + ' ج — بعد السند: ' + fmt(after) + ' ج';
     if (amount > 0 && amount > debt + 0.005) {
-        txt += '<div style="margin-top:6px;background:#FDECEC;border:1px solid #DC2626;color:#B91C1C;border-radius:8px;padding:8px 10px;font-size:12.5px;">المبلغ أكبر من المستحق عليه بـ ' + (amount - debt).toLocaleString() + ' ج. الزيادة هتتحول رصيدا دائنا للعميل — راجع المبلغ قبل الحفظ.</div>';
+        txt += '<div style="margin-top:6px;background:#FDECEC;border:1px solid #DC2626;color:#B91C1C;border-radius:8px;padding:8px 10px;font-size:12.5px;">المبلغ أكبر من المستحق عليه بـ ' + fmt(amount - debt) + ' ج. الزيادة هتتحول رصيدا دائنا للعميل — راجع المبلغ قبل الحفظ.</div>';
     }
     box.innerHTML = txt;
+}
+
+// «سداد لفاتورة آجلة محددة»: بيفتح قايمة الفواتير الآجلة ويحط متبقي الفاتورة في المبلغ (زي الديسكتوب).
+function toggleColSettle() {
+    var on = document.getElementById('colSettleInv').checked;
+    var sel = document.getElementById('colInvSelect');
+    if (sel) sel.style.display = on ? '' : 'none';
+    if (on) colSettleChanged();
+}
+
+function colSettleChanged() {
+    var sel = document.getElementById('colInvSelect');
+    var amt = document.getElementById('colAmount');
+    if (!sel || !amt || !sel.value) return;
+    var hit = null;
+    try { (PENDING || []).forEach(function (p) { if (p.invoiceNo === sel.value) hit = p; }); } catch (e) { hit = null; }
+    if (hit) { amt.value = Number(hit.remaining).toFixed(2); colPreview(); }
+}
+
+// فلترة دفتر السندات بالتاريخ (زي أزرار «فلترة» على الديسكتوب)
+function filterCollectionRows() {
+    var from = (document.getElementById('colFrom') || {}).value || '';
+    var to = (document.getElementById('colTo') || {}).value || '';
+    var body = document.getElementById('colTableBody');
+    if (!body) return;
+    var shown = 0;
+    body.querySelectorAll('tr').forEach(function (tr) {
+        if (tr.id === 'colEmptyRow') return;
+        var d = tr.getAttribute('data-date') || '';
+        var vis = (!from || d >= from) && (!to || d <= to);
+        tr.style.display = vis ? '' : 'none';
+        if (vis) shown++;
+    });
+    var e = document.getElementById('colEmptyRow');
+    if (!shown && !e) {
+        var tr = document.createElement('tr');
+        tr.id = 'colEmptyRow';
+        tr.innerHTML = '<td colspan="8" class="empty-cell">مفيش سندات في الفترة دي.</td>';
+        body.appendChild(tr);
+    } else if (shown && e) { e.remove(); }
 }
 
 async function handleColSubmit(e) {
         e.preventDefault();
         const f = e.target;
+        const settle = document.getElementById('colSettleInv');
+        const invSel = document.getElementById('colInvSelect');
         const data = {
             Customer: f.Customer.value,
             Amount: parseFloat(f.Amount.value) || 0,
             PaymentMethod: f.PaymentMethod.value,
             Notes: f.Notes.value
         };
+        // نفس حقول الديسكتوب: تاريخ السند، وربط السند بفاتورة آجلة محددة لو المربع متعَلّم.
+        if (f.Date && f.Date.value) data.Date = f.Date.value;
+        if (settle && settle.checked && invSel && invSel.value) data.InvoiceNo = invSel.value;
+        if (!(data.Amount > 0)) { toast('اكتب مبلغ التحصيل', false); return; }
         const ok = await sendAction('COLLECTION', data);
-        if (ok) f.reset();
+        if (ok) { f.reset(); if (settle) { settle.checked = false; toggleColSettle(); } }
     }
 
     async function handleExpSubmit(e) {
@@ -7030,7 +7593,10 @@ async function handleColSubmit(e) {
     function openStatement(type, name) {
         switchTab('tab-statement');
         document.getElementById('stType').value = type; fillStParties();
-        document.getElementById('stName').value = name; renderStatement();
+        document.getElementById('stName').value = name;
+        // الرسمي أولاً (لو الكمبيوتر متصل)، وكشف آخر مزامنة تحته دايماً.
+        try { renderStatement(); } catch (e) {}
+        if (currentUser && currentUser.ops_token) { try { loadStatement(); } catch (e) {} }
     }
     function tile(label, val, red) { return '<div class="tile' + (red ? ' red' : '') + '"><span>' + label + '</span><b>' + val + '</b></div>'; }
     function stPeriod(kind) {

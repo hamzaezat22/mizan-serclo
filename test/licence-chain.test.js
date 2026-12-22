@@ -168,12 +168,13 @@ async function main() {
     // ---------- ٥ب) الشكل على الويب: البند المقفول ظاهر باهت وعليه 🔒 مش مخفي ----------
     const page = await req('GET', '/app?key=' + encodeURIComponent(KEY), null, { 'X-Session-Token': sess, Cookie: 'mz_sess=' + sess });
     ok('صفحة الويب بترد 200 والقناع مفتوح للويب', page.status === 200, page.status);
-    ok('بند «ملخص اليومية» ظاهر في القايمة رغم إنه مقفول', page.body.includes('ملخص اليومية'));
-    ok('وعليه علامة القفل 🔒', /ملخص اليومية\s*🔒|🔒[^<]{0,20}ملخص اليومية/.test(page.body));
-    ok('وكلاس التعطيم nav-locked موجود على البند', page.body.includes('nav-locked'));
-    ok('والضغط عليه بينادي رسالة الترقية مش يفتح الشاشة', page.body.includes("licenceNotice('ملخص اليوم')"));
+    // الشريط العلوي هو مدخل «تقرير واتساب» (ملخص اليومية) على الديسكتوب، وقائمة الأقسام هي مدخل «ربح كل حمولة».
+    ok('زر «تقرير واتساب» ظاهر في الشريط العلوي رغم إن بنده مقفول', page.body.includes('تقرير واتساب'));
+    ok('وعليه علامة القفل 🔒', /تقرير واتساب\s*🔒|🔒[^<]{0,20}تقرير واتساب/.test(page.body));
+    ok('وكلاس التعطيم nav-locked موجود على الزر', page.body.includes('nav-locked'));
+    ok('والضغط عليه بينادي رسالة الترقية مش يفتح الشاشة', page.body.includes("licenceNotice('💬 تقرير واتساب')"));
     ok('ونص رسالة الترقية موجود في الصفحة', page.body.includes('يرجى التواصل مع المطور للترقية'));
-    ok('وبند «ربح السيارات» كمان ظاهر مقفول', page.body.includes('ربح السيارات') && page.body.includes("licenceNotice('ربح السيارات')"));
+    ok('وبند «ربح كل حمولة» كمان ظاهر مقفول', page.body.includes('ربح كل حمولة') && page.body.includes("licenceNotice('ربح كل حمولة')"));
     ok('والكارت المقفول مش متشال من الصفحة', page.body.includes('id="tab-loadprofit"'));
 
     // صفحات البوابة واحدة واحدة: صفحة الصناديق وصفحة سجل النشاط مقفولين في نفس الترخيص
