@@ -997,6 +997,79 @@ module.exports = async (req, res) => {
             return sendJson(res, 200, { success: true, agency_key, machine_id, disabled: rec.disabled, by: rec.by, at: rec.at });
         }
 
+        // دفع صلاحيات وكالة من أداة الترخيص: بيتبعت كود الجهاز (أو أكتر) والقناع الجديد،
+        // والسيرفر بيلاقي الوكالة من سجل الأجهزة ويكتب القناع للأمام بس. الأجهزة المتصلة
+        // بتاخده من /api/license/perm، واللي بره النت بتاخده أول ما تتصل.
+        if (pathname === '/api/admin/licences/perm' && req.method === 'POST') {
+            if (!adminTokenOk(req)) {
+                return sendJson(res, 401, { success: false, message: 'unauthorized' });
+            }
+
+            let pb = {};
+            try { pb = await readJson(req); } catch (err) { return sendJson(res, 400, { success: false, message: 'جسم الطلب غير صالح.' }); }
+            const perm = String(pb.perm == null ? '' : pb.perm);
+            const issued = String(pb.issued || '').trim() || cairoToday();
+            const by = String(pb.by || 'keygen').slice(0, 80);
+            const machineIds = Array.isArray(pb.machine_ids)
+                ? pb.machine_ids.map(x => String(x || '').trim()).filter(Boolean)
+                : [];
+            if (!machineIds.length) {
+                return sendJson(res, 400, { success: false, message: 'لازم كود جهاز واحد على الأقل.' });
+            }
+
+            // الوكالة بتتجاب من سجل الجهاز نفسه (license_device:<agency>:<machine>) — عشان
+            // أداة الترخيص ما تحتاجش كود الوكالة من العميل.
+            let deviceKeys = [];
+            try { deviceKeys = (await redis.keys('license_device:*')) || []; } catch (err) { deviceKeys = []; }
+
+            const agencies = new Map();
+            for (const machine of machineIds) {
+                let found = '';
+                for (const k of deviceKeys) {
+                    const rest = String(k).slice('license_device:'.length);
+                    const at = rest.lastIndexOf(':');
+                    if (at <= 0) continue;
+                    if (rest.slice(at + 1).toLowerCase() === machine.toLowerCase()) {
+                        found = rest.slice(0, at);
+                        break;
+                    }
+                }
+                if (!found) continue;
+                if (!agencies.has(found)) agencies.set(found, []);
+                agencies.get(found).push(machine);
+            }
+
+            if (!agencies.size) {
+                return sendJson(res, 404, {
+                    success: false,
+                    code: 'device_not_registered',
+                    message: 'مفيش وكالة مسجّلة بالأكواد دي. الجهاز لازم يكون سجّل ترخيصه على السيرفر مرة واحدة الأول.'
+                });
+            }
+
+            const results = [];
+            for (const [agency_key, machines] of agencies.entries()) {
+                const rec = await licensing.setPermForward(agency_key, perm, issued, by);
+                if (rec.changed) {
+                    try {
+                        const info = await redis.get(`license_info:${agency_key}`);
+                        if (info) {
+                            info.perm = perm;
+                            await redis.set(`license_info:${agency_key}`, info);
+                        }
+                    } catch (err) {
+                        // العرض في صفحة المطوّر بس.
+                    }
+                }
+
+                await pushAudit('admin', rec.changed ? 'licence_perm' : 'licence_perm_skipped', agency_key,
+                    (rec.changed ? 'صلاحيات جديدة' : 'مفتاح أقدم — مرفوض') + ' — ' + issued + ' — ' + machines.join(', '));
+                results.push({ agency_key, machine_ids: machines, changed: rec.changed, perm: rec.perm, issued: rec.issued });
+            }
+
+            return sendJson(res, 200, { success: true, perm, issued, results });
+        }
+
         if (await billing.handle(req, res, pathname, query)) return;
         if (await liveSync.handle(req, res, pathname, query)) return;
         if (await opsRelay.handle(req, res, pathname, query)) return;
@@ -1700,6 +1773,25 @@ th { background: #5A0817; color: white; }
 
         // حالة الترخيص من السيرفر: الكمبيوتر والهاتف بيسألوا هنا أول ما يتصلوا.
         // الإيقاف من صفحة المطوّر بيرجع disabled=true مع رسالة واحدة للكل.
+        // صلاحيات الوكالة الحالية للجهاز: الكمبيوتر والهاتف بيسألوا هنا لما النت شغال،
+        // ولو مفيش نت بياخدوها من جهاز تاني على نفس الشبكة المحلية (نفس الحقول).
+        // قراءة بس: الكتابة بتيجي من مفتاح موقّع أو من صفحة المطوّر.
+        if (pathname === '/api/license/perm' && req.method === 'GET') {
+            const agency_key = String(query.key || query.agency_key || req.headers['x-api-key'] || '').trim();
+            if (!agency_key) return sendJson(res, 400, { success: false, message: 'كود الوكالة مطلوب.' });
+            if (!(await requireKnownAgencyKey(agency_key))) {
+                return sendJson(res, 401, { success: false, message: 'كود الوكالة غير معروف أو غير مصرح.' });
+            }
+
+            const permState = await licensing.getState(agency_key);
+            if (permState.disabled) {
+                return sendJson(res, 403, licensing.disabledPayload(permState));
+            }
+
+            const record = await licensing.getPermRecord(agency_key);
+            return sendJson(res, 200, { success: true, perm: record.perm, issued: record.issued });
+        }
+
         if (pathname === '/api/license/state' && req.method === 'GET') {
             const agency_key = String(query.key || query.agency_key || req.headers['x-api-key'] || '').trim();
             if (!agency_key) return sendJson(res, 400, { success: false, message: 'كود الوكالة مطلوب.' });
