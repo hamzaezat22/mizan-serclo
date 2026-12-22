@@ -2106,6 +2106,15 @@ th { background: #5A0817; color: white; }
                 item_level_prices: arr('item_level_prices'),
                 last_prices: arr('last_prices'),
                 weighbridge_tickets: arr('weighbridge_tickets'),
+                // الأقسام اللي الويب محتاجها عشان يطلع نفس أرصدة الكمبيوتر: الأرشيف والتسويات.
+                // من غير السطور دي السيرفر بيرميها والويب يفضل بأرقام مختلفة.
+                archived_sales: arr('archived_sales'),
+                archived_collections: arr('archived_collections'),
+                settlements: arr('settlements'),
+                archived_sales_meta: body.archived_sales_meta || previousAgency.archived_sales_meta || null,
+                archived_collections_meta: body.archived_collections_meta || previousAgency.archived_collections_meta || null,
+                settlements_meta: body.settlements_meta || previousAgency.settlements_meta || null,
+                balance_cutoff_date: body.balance_cutoff_date || previousAgency.balance_cutoff_date || '2000-01-01',
                 // إعدادات الوكالة المشتركة بين الكمبيوتر والهاتف (اسم الوكالة، الشعار، التفعيل،
                 // كلمة مرور الحذف، كود المبرمج، إعداد الميزان، المقاييس، التصنيفات...).
                 settings: mergedSettings
