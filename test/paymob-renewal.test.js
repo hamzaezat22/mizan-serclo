@@ -27,14 +27,31 @@ process.env.PAYMOB_HMAC_SECRET = SECRET;
 process.env.PAYMOB_INTEGRATION_ID = '4160957';
 
 // شبكة وهمية: Paymob مش بتتنادى في الاختبار، بس الردود بتحاكي شكلها الحقيقي.
+// mockMode بتخلي خطوة معينة تفشل، عشان نتأكد إن كل فشل بيرجع سببه.
 let fetchCalls = [];
+let mockMode = 'ok';
+const pmRes = (status, body) => ({
+    ok: status >= 200 && status < 400,
+    status,
+    text: async () => JSON.stringify(body),
+    json: async () => body
+});
 global.fetch = async function (url, opts) {
     fetchCalls.push({ url: String(url), body: JSON.parse((opts && opts.body) || '{}') });
     const u = String(url);
-    if (u.endsWith('/api/auth/tokens')) return { ok: true, status: 200, json: async () => ({ token: 'auth-token-1' }) };
-    if (u.endsWith('/api/ecommerce/orders')) return { ok: true, status: 200, json: async () => ({ id: 987654 }) };
-    if (u.endsWith('/api/acceptance/payment_keys')) return { ok: true, status: 200, json: async () => ({ token: 'pay-key-xyz' }) };
-    return { ok: false, status: 500, json: async () => ({ message: 'unexpected ' + u }) };
+    if (u.endsWith('/api/auth/tokens')) {
+        if (mockMode === 'auth401') return pmRes(401, { detail: 'incorrect credentials' });
+        return pmRes(200, { token: 'auth-token-1' });
+    }
+    if (u.endsWith('/api/ecommerce/orders')) {
+        if (mockMode === 'order400') return pmRes(400, { detail: 'Invalid currency' });
+        return pmRes(200, { id: 987654 });
+    }
+    if (u.endsWith('/api/acceptance/payment_keys')) {
+        if (mockMode === 'keyInvalid') return pmRes(400, ['Invalid Payment method integration']);
+        return pmRes(200, { token: 'pay-key-xyz' });
+    }
+    return pmRes(500, { message: 'unexpected ' + u });
 };
 
 const handler = require('../api/index.js');
@@ -170,6 +187,58 @@ async function main() {
     fetchCalls = [];
     res = await req('POST', '/api/renewal/card/intent', { request_id: reqId, months: 6 });
     ok('والرجوع ل٦ شهور = 75000 قرش', (fetchCalls.find(c => c.url.endsWith('/api/ecommerce/orders')) || {}).body.amount_cents === 75000, fetchCalls);
+
+    // ---------- ٢ج) عناوين الرد والرجوع بتتبعت مع كل عملية دفع ----------
+    process.env.MIZAN_PUBLIC_BASE_URL = 'https://mizan.example';
+    fetchCalls = [];
+    res = await req('POST', '/api/renewal/card/intent', { request_id: reqId, months: 6 });
+    let keyBody = (fetchCalls.find(c => c.url.endsWith('/api/acceptance/payment_keys')) || {}).body || {};
+    ok('payment key بيبعت عنوان الرد (callback) للسيرفر نفسه', keyBody.notification_url === 'https://mizan.example/api/renewal/paymob/callback', keyBody.notification_url);
+    ok('وبيبعت عنوان الرجوع (صفحة النتيجة)', keyBody.redirection_url === 'https://mizan.example/renewal/return', keyBody.redirection_url);
+
+    process.env.PAYMOB_NOTIFICATION_URL = 'https://hook.example/cb';
+    process.env.PAYMOB_REDIRECT_URL = 'https://hook.example/back';
+    fetchCalls = [];
+    res = await req('POST', '/api/renewal/card/intent', { request_id: reqId, months: 6 });
+    keyBody = (fetchCalls.find(c => c.url.endsWith('/api/acceptance/payment_keys')) || {}).body || {};
+    ok('متغيرات البيئة بتغلب العنوان الافتراضي', keyBody.notification_url === 'https://hook.example/cb' && keyBody.redirection_url === 'https://hook.example/back', keyBody.notification_url);
+    delete process.env.PAYMOB_NOTIFICATION_URL;
+    delete process.env.PAYMOB_REDIRECT_URL;
+    delete process.env.MIZAN_PUBLIC_BASE_URL;
+
+    // ---------- ٢د) كل خطوة فاشلة بترجع سببها (مش رسالة عامة) ----------
+    mockMode = 'auth401';
+    fetchCalls = [];
+    res = await req('POST', '/api/renewal/card/intent', { request_id: reqId, months: 6 });
+    ok('API key مرفوض: 502 auth_failed', res.status === 502 && res.json && res.json.code === 'auth_failed', res.json);
+    ok('والخطوة اتحددت: auth', res.json && res.json.step === 'auth', res.json && res.json.step);
+    ok('ونص Paymob نفسه رجع في detail', res.json && String(res.json.detail).includes('incorrect credentials'), res.json && res.json.detail);
+    ok('والرسالة اللي العميل بيشوفها لسه الجملة الودودة', res.json && res.json.message === 'بوابة الدفع رجّعت خطأ. جرّب تاني أو حوّل تحويل بنكي.', res.json && res.json.message);
+
+    mockMode = 'order400';
+    fetchCalls = [];
+    res = await req('POST', '/api/renewal/card/intent', { request_id: reqId, months: 6 });
+    ok('فشل إنشاء الأوردر: 502 order_failed', res.status === 502 && res.json && res.json.code === 'order_failed' && res.json.step === 'order', res.json);
+    ok('وسبب Paymob في detail', res.json && String(res.json.detail).includes('Invalid currency'), res.json && res.json.detail);
+    ok('وماوصلش لخطوة payment key', !fetchCalls.some(c => c.url.endsWith('/api/acceptance/payment_keys')), fetchCalls.map(c => c.url));
+
+    mockMode = 'keyInvalid';
+    fetchCalls = [];
+    res = await req('POST', '/api/renewal/card/intent', { request_id: reqId, months: 6 });
+    ok('تكامل مش طريقة دفع: 502 integration_invalid', res.status === 502 && res.json && res.json.code === 'integration_invalid' && res.json.step === 'key', res.json);
+    ok('ونص Paymob (مصفوفة) وصل زي ما هو', res.json && String(res.json.detail).includes('Invalid Payment method integration'), res.json && res.json.detail);
+    ok('والرد مفيهوش API key ولا HMAC secret', !res.body.includes(API_KEY) && !res.body.includes(SECRET));
+    const auditEntry = (__store.get('audit') || [])[0] || {};
+    ok('والأوديت سجل كود الفشل ونص Paymob', String(auditEntry.detail || '').includes('integration_invalid') && String(auditEntry.detail || '').includes('Invalid Payment method integration'), auditEntry.detail);
+
+    // دوال قراءة أخطاء Paymob مباشرة (أشكاله المختلفة).
+    ok('مصفوفة نص بتتقري', paymob.describeError(['Invalid Payment method integration'], '[]', 400).includes('Invalid Payment method integration'));
+    ok('كائن detail بيتقري', paymob.describeError({ detail: 'incorrect credentials' }, '{}', 401) === 'incorrect credentials');
+    ok('كائن message + errors بيتقري', paymob.describeError({ message: 'validation', errors: { a: ['b'] } }, '{}', 400).includes('validation'));
+    ok('رد فاضي بيرجع كود HTTP', paymob.describeError(null, '', 502) === 'HTTP 502');
+    ok('ونوع تكامل غلط بيتعرف', paymob.isIntegrationRejected('paymob /api/acceptance/payment_keys: Invalid Payment method integration') === true);
+    ok('وخطأ شبكة عادي مش تكامل غلط', paymob.isIntegrationRejected('fetch failed') === false);
+    mockMode = 'ok';
 
     // ---------- ٣) callback متلاعب فيه: مرفوض ----------
     // نسخة منفصلة: __store بترجّع نفس المرجع، فلازم ناخد صورة ثابتة للمقارنة.

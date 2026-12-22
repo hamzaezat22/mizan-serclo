@@ -1680,10 +1680,31 @@ th { background: #5A0817; color: white; }
             if (!(amountCents > 0)) {
                 return sendJson(res, 400, { success: false, code: 'no_amount', message: 'مبلغ التجديد مش محدد للوكالة دي. كلّم المطور على ' + renewal.SUPPORT_PHONE + '.' });
             }
-            const out = await paymob.startPayment({ amount_cents: amountCents, merchant_order_id: rec.id });
+            // عناوين الرد والرجوع: من متغيرات البيئة لو موجودة، وإلا من نفس الدومين اللي الطلب جاله.
+            // بتبعت مع كل عملية دفع (notification_url/redirection_url) عشان ما نعتمدش على إعداد
+            // التكامل في لوحة Paymob — تكامل جديد بيبقى فاضي، وساعتها الدفع ينجح والترخيص ما يتفعّلش.
+            const publicBase = String(process.env.MIZAN_PUBLIC_BASE_URL || originOf(req)).replace(/\/+$/, '');
+            const notifyUrl = String(process.env.PAYMOB_NOTIFICATION_URL || (publicBase + '/api/renewal/paymob/callback'));
+            const redirectUrl = String(process.env.PAYMOB_REDIRECT_URL || (publicBase + '/renewal/return'));
+
+            const out = await paymob.startPayment({
+                amount_cents: amountCents,
+                merchant_order_id: rec.id,
+                notification_url: notifyUrl,
+                redirection_url: redirectUrl
+            });
             if (!out.ok) {
-                await pushAudit('client:' + rec.agency_key, 'paymob_intent_failed', rec.agency_key, rec.id + ' — ' + out.code);
-                return sendJson(res, 502, { success: false, code: out.code, message: out.message });
+                // التفاصيل الفنية بتتسجل في الأوديت وبترجع للجهاز كمان (detail) — عشان أي فشل
+                // جديد يبقى سببه معروف من غير ما نقرأ لوجات السيرفر. مفيش أي سر في النص ده.
+                await pushAudit('client:' + rec.agency_key, 'paymob_intent_failed', rec.agency_key,
+                    rec.id + ' — ' + out.code + (out.step ? ' [' + out.step + ']' : '') + (out.detail ? ' — ' + out.detail : ''));
+                return sendJson(res, 502, {
+                    success: false,
+                    code: out.code,
+                    step: out.step || '',
+                    message: out.message,
+                    detail: out.detail || ''
+                });
             }
 
             await redis.set('paymob_pay:' + rec.id, {
