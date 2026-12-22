@@ -635,7 +635,15 @@ const opsRelay = require('../lib/opsrelay').create({
     redis, sendJson, readJson, requireKnownAgencyKey,
     secret: SESSION_SECRET,
     verifyPassword: verifyDesktopPassword,
-    log: e => console.error('opsrelay', e)
+    log: e => console.error('opsrelay', e),
+
+    // بند الترخيص على الأمر نفسه: نفس قاعدة /api/web/ops بالحرف (ACTION_PERM)، بس لجدول
+    // أوامر الهاتف (lib/op-perm.js). قبل كده مسار الهاتف كان بيفحص الباقة كلها بس، فالامر
+    // اللي بنده مقفول كان يتطابور ويتنفّذ على الكمبيوتر.
+    licenceGuard: async (agencyKey, list) => {
+        const denied = await opsLicenceDenied(agencyKey, list);
+        return denied ? { status: 403, body: licensing.lockedPayload([denied]) } : null;
+    }
 });
 const webops = require('../lib/webops');
 // أرشيف الطباعة على السحابة: رفع موقّت من الكمبيوتر، فهرس في Redis، وعرض بجلسة مستخدم.
@@ -671,6 +679,21 @@ const licensing = licensingModule.create({
     }
 });
 const { iconPng } = require('../lib/icon');
+// بند الترخيص لكل أمر جاي من الهاتف: نفس مفاتيح الكتالوج اللي الكمبيوتر والويب بيقفلوا بيها.
+const opPerm = require('../lib/op-perm');
+
+/**
+ * أول بند مقفول في أوامر دفعة واحدة، أو null. القناع بيتقرا مرة واحدة للدفعة كلها.
+ * وكالة مش مسجّلة = مفيش قناع = كله مفتوح (نفس قاعدة licensing.allows).
+ */
+async function opsLicenceDenied(agencyKey, list) {
+    const key = String(agencyKey || '').trim();
+    if (!key) return null;
+    const perm = await licensing.getPerm(key);
+    const mask = licensing.decodeMask(perm);
+    const denied = opPerm.firstDenied(list, k => licensing.allows(mask, k));
+    return denied ? denied.key : null;
+}
 // قاعدة «الفواتير الصفرية بس» للكتابة من الموبايل والويب.
 const zeroInvoice = require('../lib/zero-invoice');
 const writeGate = require('../lib/write-gate');
@@ -1010,6 +1033,31 @@ module.exports = async (req, res) => {
             const perm = String(pb.perm == null ? '' : pb.perm);
             const issued = String(pb.issued || '').trim() || cairoToday();
             const by = String(pb.by || 'keygen').slice(0, 80);
+
+            // تاريخ الإصدار بيتحكم في «الأمام بس»: تاريخ في المستقبل البعيد بيفضل يسبق كل مفتاح
+            // حقيقي للأبد، فما بعدها أي تحديث صلاحيات يتقبل. التحقق هنا مش تشديد زيادة —
+            // الكتابة للأمام بس ليها معنى واحد لو التاريخ نفسه معقول.
+            if (!/^\d{4}-\d{2}-\d{2}$/.test(issued)) {
+                return sendJson(res, 400, { success: false, message: 'تاريخ الإصدار لازم يكون بصيغة YYYY-MM-DD.' });
+            }
+            const issuedMs = Date.parse(issued + 'T00:00:00Z');
+            if (!Number.isFinite(issuedMs)) {
+                return sendJson(res, 400, { success: false, message: 'تاريخ الإصدار غير صالح.' });
+            }
+            // يوم زيادة كحد أقصى (فارق التوقيت بين جهاز صاحب البرنامج والسيرفر).
+            if (issuedMs > Date.now() + 24 * 60 * 60 * 1000) {
+                return sendJson(res, 400, {
+                    success: false,
+                    code: 'issued_in_future',
+                    message: 'تاريخ إصدار الصلاحيات في المستقبل — مرفوض. صلّح ساعة الجهاز اللي بيبعت الصلاحيات.'
+                });
+            }
+
+            // القناع نص base64url بس (الكتالوج ١٩١ بند = ٢٤ بايت): أي حاجة تانية = طلب غلط.
+            const permRaw = perm.trim();
+            if (permRaw && !/^[A-Za-z0-9_-]{1,128}$/.test(permRaw)) {
+                return sendJson(res, 400, { success: false, code: 'bad_perm', message: 'قناع الصلاحيات غير صالح.' });
+            }
             const machineIds = Array.isArray(pb.machine_ids)
                 ? pb.machine_ids.map(x => String(x || '').trim()).filter(Boolean)
                 : [];
