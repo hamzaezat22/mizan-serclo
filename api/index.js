@@ -631,6 +631,15 @@ const liveSync = syncLib.create({ redis, sendJson, readJson, requireKnownAgencyK
 const mergeSnapshotArrays = syncLib.mergeSnapshotArrays;
 // قناة أوامر الهاتف عبر السحابة: الهاتف يبعت الأمر، الكمبيوتر ينفّذه بنفس قواعده، والنتيجة ترجع للهاتف.
 // محرك واحد بس بيرحّل القيود (الديسكتوب) — السحابة ناقل موثوق، مش محاسب تاني.
+// سجل الأجهزة المقترنة على السحابة: الهاتف بيعلن نفسه، والكمبيوتر بيقرا القايمة وبيغيّر حالة الجهاز
+// (فصل/تعطيل/إعادة اقتران). تغيير الحالة محمي بتوكن جهاز الكمبيوتر لا بكود الوكالة (الهاتف معاه الكود).
+// الربط دائري بين الوحدتين (المصادقة من opsrelay، والحالة من السجل) فبيتحل بمرجع مؤجّل.
+let desktopDeviceVerifier = () => false;
+const pairedDevices = require('../lib/devices').create({
+    redis, sendJson, readJson, requireKnownAgencyKey,
+    isDesktopDevice: (token, key) => desktopDeviceVerifier(token, key),
+    log: e => console.error('devices', e)
+});
 const opsRelay = require('../lib/opsrelay').create({
     redis, sendJson, readJson, requireKnownAgencyKey,
     secret: SESSION_SECRET,
@@ -643,8 +652,11 @@ const opsRelay = require('../lib/opsrelay').create({
     licenceGuard: async (agencyKey, list) => {
         const denied = await opsLicenceDenied(agencyKey, list);
         return denied ? { status: 403, body: licensing.lockedPayload([denied]) } : null;
-    }
+    },
+    // الجهاز المفصول أو المعطّل ما بيدخلش طابور الأوامر أصلاً.
+    deviceState: (key, deviceId) => pairedDevices.getState(key, deviceId)
 });
+desktopDeviceVerifier = (token, key) => Boolean(opsRelay.verifyDeviceToken(token, key));
 const webops = require('../lib/webops');
 // أرشيف الطباعة على السحابة: رفع موقّت من الكمبيوتر، فهرس في Redis، وعرض بجلسة مستخدم.
 const archive = require('../lib/archive').create({
@@ -1121,6 +1133,7 @@ module.exports = async (req, res) => {
         if (await billing.handle(req, res, pathname, query)) return;
         if (await liveSync.handle(req, res, pathname, query)) return;
         if (await opsRelay.handle(req, res, pathname, query)) return;
+        if (await pairedDevices.handle(req, res, pathname, query)) return;
 
         if (pathname === '/' || pathname === '') {
             return sendHtml(res, 200, shell('خادم ميزان السحابي', `
