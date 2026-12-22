@@ -5343,22 +5343,26 @@ td { white-space: nowrap; }
             </div>
 
             <h3>المصروفات المسجلة</h3>
-            <table>
+            <!-- نفس أعمدة ExpensesWindow: التاريخ / البند / البيان / المبلغ / طريقة الصرف / مركز التكلفة / المحاسب -->
+            <div class="tbl-wrap"><table style="min-width:820px">
                 <thead>
-                    <tr><th>التاريخ</th><th>البند</th><th>البيان</th><th>المبلغ</th><th>إجراء</th></tr>
+                    <tr><th>التاريخ</th><th>البند</th><th>البيان</th><th>المبلغ</th><th>طريقة الصرف</th><th>مركز التكلفة</th><th>المحاسب</th><th>إجراء</th></tr>
                 </thead>
                 <tbody id="expTableBody">
                     ${expenses.map(e => `
                         <tr data-date="${esc((e.Date || e.date || '').slice(0, 10))}">
-                            <td>${esc(e.Date || e.date)}</td>
+                            <td>${esc(String(e.Date || e.date || '').slice(0, 10))}</td>
                             <td>${esc(e.Category || e.category)}</td>
                             <td>${esc(e.Description || e.description)}</td>
-                            <td>${Number(e.Amount || e.amount || 0).toLocaleString()} ج</td>
-                            <td><button type="button" class="priv-only" style="background:#DC2626;color:white;border:none;border-radius:4px;padding:3px 8px;cursor:pointer;" onclick="deleteExpAction(${e.Id || e.id || 0})">🗑️ حذف</button></td>
+                            <td>${fm(e.Amount || e.amount)} ج</td>
+                            <td>${esc(e.PaymentMethod || e.paymentMethod || '')}</td>
+                            <td>${esc(e.CostCenterName || e.costCenterName || '')}</td>
+                            <td>${esc(e.CreatedBy || e.createdBy || '')}</td>
+                            <td><button type="button" class="priv-only" data-write="expense.delete" style="background:#DC2626;color:white;border:none;border-radius:4px;padding:3px 8px;cursor:pointer;" onclick="deleteExpAction(${e.Id || e.id || 0})">🗑️ حذف</button></td>
                         </tr>
                     `).join('')}
                 </tbody>
-            </table>
+            </table></div>
         </div>
 
         <!-- 10. فواتير المشتريات -->
@@ -5407,6 +5411,36 @@ td { white-space: nowrap; }
                     <button type="submit" class="submit-btn">📥 حفظ فاتورة الشراء</button>
                 </form>
             </div>
+
+            <!-- نفس أعمدة تبويب المشتريات على الكمبيوتر (ExpensesWindow): 11 عمود بالترتيب -->
+            <h3>سجل وفواتير المشتريات (بضاعة / مكاتب / أصول)</h3>
+            <div class="tbl-wrap"><table style="min-width:1080px">
+                <thead><tr>
+                    <th>رقم الفاتورة</th><th>التاريخ</th><th>المورد / الجهة</th><th>البند / الصنف والبيان</th><th>العدد</th>
+                    <th>الوزن</th><th>السعر</th><th>القيمة الإجمالية</th><th>المدفوع نقداً</th><th>المتبقي آجل</th><th>المحاسب</th>
+                </tr></thead>
+                <tbody>
+                ${purchases.length ? purchases.map(x => `<tr>
+                    <td><b>${esc(x.InvoiceNo || x.invoiceNo || '')}</b></td>
+                    <td>${esc(String(x.Date || x.date || '').slice(0, 10))}</td>
+                    <td>${esc(x.Supplier || x.supplier || '')}</td>
+                    <td>${esc(x.Item || x.item || '')}${(x.Category || x.category) ? ' — ' + esc(x.Category || x.category) : ''}</td>
+                    <td>${fm0(x.Qty || x.qty)} ق</td>
+                    <td>${toN(x.Weight || x.weight).toFixed(1)} ك</td>
+                    <td>${fm(x.Price || x.price)} ج</td>
+                    <td>${fm(x.Value || x.value)} ج</td>
+                    <td>${fm(x.PaidAmount || x.paidAmount)} ج</td>
+                    <td style="color:#DC2626">${fm(x.RemainingAmount || x.remainingAmount)} ج</td>
+                    <td>${esc(x.CreatedBy || x.createdBy || '')}</td>
+                </tr>`).join('') : '<tr><td colspan="11" class="empty-cell">مفيش فواتير مشتريات في اللقطة.</td></tr>'}
+                </tbody>
+            </table></div>
+
+            <!-- تبويب الرواتب على الكمبيوتر: كشف الرواتب بيتقرأ من أمر employee.list -->
+            <h3>كشف رواتب الموظفين</h3>
+            <div class="act-row"><button type="button" class="btn" style="background:#5A0817" onclick="loadPayroll()">🔄 تحديث من الكمبيوتر</button></div>
+            <div id="payState" class="note" style="margin:6px 0">اضغط «تحديث من الكمبيوتر» لعرض الرواتب.</div>
+            <div id="payBody"></div>
         </div>
 
         <!-- 11. حركة الصناديق والبرانيك -->
@@ -5444,17 +5478,58 @@ td { white-space: nowrap; }
 
         <!-- 12. البنوك والشيكات -->
         <div id="tab-bank" class="tab-content" data-priv="1">
-            <h3>🏦 الحسابات البنكية الجارية</h3>
-            ${bankAccounts.length ? `<div class="tbl-wrap"><table>
-                <thead><tr><th>البنك / الحساب</th><th>رقم الحساب</th><th>الرصيد</th></tr></thead>
-                <tbody>${bankAccounts.map(b => `<tr>
-                        <td><b>${esc(b.BankName || b.bankName)}</b> (${esc(b.AccountName || b.accountName)})</td>
-                        <td>${esc(b.AccountNumber || b.accountNumber)}</td>
-                        <td>${Number(b.Balance || b.balance || 0).toLocaleString()} ج</td>
-                    </tr>`).join('')}</tbody>
-            </table></div>` : '<div class="empty">لا توجد حسابات بنكية مسجلة.</div>'}
-            <h3>🧾 الشيكات (المتأخرة والقريبة تظهر بتنبيه)</h3>
-            ${checksTable(allChecks)}
+            <div class="pg-head"><h3>🏦 البنوك والشيكات ومراكز التكلفة</h3></div>
+            <!-- نفس تبويبات BankingAndChecksWindow: دورة الشيكات / الحسابات البنكية / مراكز التكلفة -->
+            <div class="act-row" style="gap:6px">
+                <button type="button" class="btn bnk-btn active" data-bnk="checks" onclick="switchBankTab('checks')">📜 دورة الشيكات وأوراق القبض</button>
+                <button type="button" class="btn bnk-btn" data-bnk="accounts" onclick="switchBankTab('accounts')">🏦 الحسابات البنكية والمحافظ</button>
+                <button type="button" class="btn bnk-btn" data-bnk="centers" onclick="switchBankTab('centers')">🏢 مراكز التكلفة والمشاريع</button>
+                <button type="button" class="btn" style="background:#5A0817" onclick="loadBankAll()">🔄 تحديث من الكمبيوتر</button>
+            </div>
+            <div id="bnkState" class="note" style="margin:6px 0">اضغط «تحديث من الكمبيوتر» لعرض الشيكات والحسابات ومراكز التكلفة.</div>
+
+            <div id="bnk-checks" class="bnk-pane">
+                <div class="tbl-wrap" id="bnkChecksBody"><div class="empty">لسه مفيش قراءة.</div></div>
+                <div class="act-row" style="margin-top:8px">
+                    <button type="button" class="btn" data-write="checks.manage" data-lic="Checks_Manage" onclick="bnkNotOnWeb('إدارة الشيكات (تحصيل / ارتداد / تظهير / إيداع)')">🧾 إدارة الشيكات</button>
+                </div>
+            </div>
+
+            <div id="bnk-accounts" class="bnk-pane" style="display:none">
+                <div class="tbl-wrap" id="bnkAccountsBody"><div class="empty">لسه مفيش قراءة.</div></div>
+                <div class="form-card" style="margin-top:10px">
+                    <h4 style="margin:0 0 8px;color:#5A0817;">➕ حساب بنكي جديد</h4>
+                    <form onsubmit="bnkAddAccount(event)">
+                        <div class="grid-2">
+                            <div><label>اسم الحساب</label><input type="text" name="accountName" required /></div>
+                            <div><label>البنك / الجهة</label><input type="text" name="bankName" required /></div>
+                        </div>
+                        <div class="grid-2">
+                            <div><label>رقم الحساب</label><input type="text" name="accountNumber" required /></div>
+                            <div><label>IBAN (اختياري)</label><input type="text" name="iban" /></div>
+                        </div>
+                        <div class="act-row">
+                            <button type="submit" class="submit-btn" data-write="bank.add" data-lic="Banking_AccountsManage" style="width:auto">💾 حفظ الحساب البنكي</button>
+                            <button type="button" class="btn" data-write="bank.transfer" data-lic="BankingAndChecks__BtnDepositCashToBankClick" onclick="bnkNotOnWeb('إيداع / سحب بين الدرج والبنك')">💵 إيداع / سحب بين الدرج والبنك</button>
+                        </div>
+                    </form>
+                </div>
+            </div>
+
+            <div id="bnk-centers" class="bnk-pane" style="display:none">
+                <div class="tbl-wrap" id="bnkCentersBody"><div class="empty">لسه مفيش قراءة.</div></div>
+                <div class="form-card" style="margin-top:10px">
+                    <h4 style="margin:0 0 8px;color:#5A0817;">➕ مركز تكلفة جديد</h4>
+                    <form onsubmit="bnkAddCenter(event)">
+                        <div class="grid-2">
+                            <div><label>كود المركز</label><input type="text" name="code" /></div>
+                            <div><label>اسم مركز التكلفة</label><input type="text" name="name" required /></div>
+                        </div>
+                        <div><label>الوصف والبيان</label><input type="text" name="description" /></div>
+                        <button type="submit" class="submit-btn" data-write="costCenter.add" data-lic="BankingAndChecks__BtnSaveCostCenterClick" style="width:auto;margin-top:8px">💾 حفظ مركز التكلفة</button>
+                    </form>
+                </div>
+            </div>
         </div>
 
         <!-- 13. ميزان بسكول السيارات -->
@@ -6388,7 +6463,7 @@ function switchTab(tabId) {
             });
             if (cells.length) lines.push(cells.join(','));
         });
-        var blob = new Blob(['\ufeff' + lines.join('\\r\\n')], { type: 'text/csv;charset=utf-8' });
+        var blob = new Blob(['\\ufeff' + lines.join('\\r\\n')], { type: 'text/csv;charset=utf-8' });
         var a = document.createElement('a');
         a.href = URL.createObjectURL(blob);
         a.download = (name || 'export') + '-' + TODAY_C + '.csv';
@@ -7022,6 +7097,112 @@ function switchTab(tabId) {
         if (body) body.innerHTML = simpleTable(restoreCol, restoreCells);
         applyWriteGate();
         if (st) { st.style.color = '#080'; st.textContent = rows.length + ' صف من أرشيف الكمبيوتر — الاسترجاع بيتنفّذ على الكمبيوتر.'; }
+    }
+
+    // ===== كشف رواتب الموظفين (employee.list) =====
+    async function loadPayroll() {
+        var st = document.getElementById('payState'), body = document.getElementById('payBody');
+        if (st) { st.style.color = '#666'; st.textContent = 'بيتم قراءة الرواتب من الكمبيوتر…'; }
+        var d = await mstQuery('PAYROLL_LIST', {});
+        if (!Array.isArray(d)) { if (st) { st.style.color = '#b00'; st.textContent = 'الرواتب محتاجة اتصال بالكمبيوتر.'; } if (body) body.innerHTML = ''; return; }
+        if (!d.length) { if (st) { st.style.color = '#666'; st.textContent = 'مفيش موظفين نشطين.'; } if (body) body.innerHTML = ''; return; }
+        if (body) body.innerHTML = simpleTable(['اسم الموظف', 'الوظيفة', 'الراتب الشهري', 'البدلات', 'الخصم', 'المدفوع هذا الشهر', 'المتبقي', 'الحالة'],
+            d.map(function (e) {
+                return [esc(e.name || e.Name || ''), esc(e.jobTitle || e.JobTitle || ''), fmt(e.salary) + ' ج', fmt(e.allowance) + ' ج', fmt(e.deduction) + ' ج',
+                    fmt(e.paidThisMonth) + ' ج', fmt(e.remaining) + ' ج', (e.isPaidBefore ? '✅ مصروف' : '⏳ مستحق')];
+            }));
+        if (st) { st.style.color = '#080'; st.textContent = d.length + ' موظف — الشهر ' + esc(String((d[0] || {}).month || '')) + '.'; }
+    }
+
+    // ===== البنوك والشيكات ومراكز التكلفة =====
+    function switchBankTab(pane) {
+        ['checks', 'accounts', 'centers'].forEach(function (k) {
+            var el = document.getElementById('bnk-' + k);
+            if (el) el.style.display = k === pane ? 'block' : 'none';
+        });
+        Array.prototype.forEach.call(document.querySelectorAll('.bnk-btn'), function (b) {
+            var on = b.getAttribute('data-bnk') === pane;
+            b.classList.toggle('active', on);
+            b.style.background = on ? '#5A0817' : '';
+        });
+    }
+
+    function bnkSay(msg, ok) {
+        var el = document.getElementById('bnkState');
+        if (!el) return;
+        el.style.color = ok === false ? '#B91C1C' : '#666';
+        el.textContent = msg;
+    }
+
+    function bnkNotOnWeb(label) {
+        toast('«' + label + '» بتتعمل من شاشة الكمبيوتر «البنوك والشيكات» — الويب بيعرض البيانات ويضيف حساب/مركز تكلفة بس.', false);
+    }
+
+    async function loadBankAll() {
+        bnkSay('بيتم القراءة من الكمبيوتر…');
+        var checks = await mstQuery('CHECK_LIST', {});
+        var checksBody = document.getElementById('bnkChecksBody');
+        if (Array.isArray(checks) && checks.length && checksBody) {
+            // نفس أعمدة الكمبيوتر الثمانية: رقم الشيك / البنك المسحوب عليه / العميل الساحب / المورد في حال التظهير / تاريخ الاستحقاق / المبلغ / الحالة / الملاحظات
+            checksBody.innerHTML = simpleTable(['رقم الشيك', 'البنك المسحوب عليه', 'العميل / الساحب', 'المورد (في حال التظهير)', 'تاريخ الاستحقاق', 'المبلغ', 'الحالة الحالية', 'الملاحظات'],
+                checks.map(function (k) {
+                    return [esc(k.checkNumber || k.CheckNumber || ''), esc(k.bankName || k.BankName || ''), esc(k.customerName || k.CustomerName || ''),
+                        esc(k.supplierName || k.SupplierName || ''), '<span dir="ltr">' + esc(String(k.dueDate || k.DueDate || '').slice(0, 10)) + '</span>',
+                        fmt(k.amount !== undefined ? k.amount : k.Amount) + ' ج', esc(k.statusArabic || k.StatusArabic || k.status || ''), esc(k.notes || k.Notes || '')];
+                }));
+        } else if (checksBody) {
+            checksBody.innerHTML = '<div class="empty">الكمبيوتر مش متاح — مفيش شيكات معروضة. (الشيكات اللي تحت التحصيل بس هي اللي بتوصل في لقطة السحابة.)</div>';
+        }
+
+        var accounts = await mstQuery('BANK_LIST', {});
+        var accBody = document.getElementById('bnkAccountsBody');
+        if (Array.isArray(accounts) && accounts.length && accBody) {
+            accBody.innerHTML = simpleTable(['اسم الحساب', 'البنك / الجهة', 'رقم الحساب', 'IBAN', 'الرصيد الحالي'],
+                accounts.map(function (b) {
+                    return [esc(b.accountName || b.AccountName || ''), esc(b.bankName || b.BankName || ''), '<span dir="ltr">' + esc(b.accountNumber || b.AccountNumber || '') + '</span>',
+                        '<span dir="ltr">' + esc(b.iban || b.IBAN || '') + '</span>', fmt(b.balance !== undefined ? b.balance : b.Balance) + ' ج'];
+                }));
+        } else if (accBody) {
+            // بديل اللقطة: نفس الحسابات اللي الكمبيوتر رفعها (ممكن تكون أرصدتها مصفّرة لغير المصرح له).
+            accBody.innerHTML = bankAccounts.length
+                ? simpleTable(['اسم الحساب', 'البنك / الجهة', 'رقم الحساب', 'IBAN', 'الرصيد الحالي'],
+                    bankAccounts.map(function (b) {
+                        return [esc(b.AccountName || b.accountName || ''), esc(b.BankName || b.bankName || ''), esc(b.AccountNumber || b.accountNumber || ''),
+                            esc(b.IBAN || b.iban || ''), fmt(b.Balance !== undefined ? b.Balance : b.balance) + ' ج'];
+                    }))
+                : '<div class="empty">لا توجد حسابات بنكية مسجلة.</div>';
+        }
+
+        var centers = await mstQuery('COSTCENTER_LIST', {});
+        var cBody = document.getElementById('bnkCentersBody');
+        if (Array.isArray(centers) && centers.length && cBody) {
+            cBody.innerHTML = simpleTable(['كود المركز', 'اسم مركز التكلفة', 'الوصف والبيان', 'الحالة'],
+                centers.map(function (c) {
+                    return [esc(c.code || c.Code || ''), '<b>' + esc(c.name || c.Name || '') + '</b>', esc(c.description || c.Description || ''),
+                        (c.isActive === false || c.IsActive === false) ? '⚪ موقوف' : '🟢 نشط'];
+                }));
+        } else if (cBody) {
+            cBody.innerHTML = '<div class="empty">مراكز التكلفة بتتقرأ من الكمبيوتر — مفيش قراءة دلوقتي.</div>';
+        }
+
+        applyWriteGate();
+        bnkSay('القراءة من الكمبيوتر — الشيكات والحسابات ومراكز التكلفة.', true);
+    }
+
+    async function bnkAddAccount(e) {
+        e.preventDefault();
+        if (!writeOpen('bank.add')) { toast(WRITE_LOCKED_MSG, false); return; }
+        var f = e.target;
+        var ok = await sendAction('BANK_ADD', { accountName: f.accountName.value.trim(), bankName: f.bankName.value.trim(), accountNumber: f.accountNumber.value.trim(), iban: f.iban.value.trim() });
+        if (ok) { f.reset(); loadBankAll(); }
+    }
+
+    async function bnkAddCenter(e) {
+        e.preventDefault();
+        if (!writeOpen('costCenter.add')) { toast(WRITE_LOCKED_MSG, false); return; }
+        var f = e.target;
+        var ok = await sendAction('COSTCENTER_ADD', { code: f.code.value.trim(), name: f.name.value.trim(), description: f.description.value.trim() });
+        if (ok) { f.reset(); loadBankAll(); }
     }
 
     // استرجاع صف من الأرشيف: أمر الكمبيوتر حسب النوع، والرسالة بتتعرض زي ما هي.
@@ -8821,7 +9002,7 @@ function renderStatement() {
     }
 
     function mstCsv(rows, heads, name) {
-        var sb = '\uFEFF' + heads.join(',') + '\\r\\n';
+        var sb = '\\uFEFF' + heads.join(',') + '\\r\\n';
         rows.forEach(function (r) {
             sb += r.map(function (v) { return '"' + String(v === undefined || v === null ? '' : v).split('"').join('""') + '"'; }).join(',') + '\\r\\n';
         });

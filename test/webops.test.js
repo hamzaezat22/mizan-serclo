@@ -53,7 +53,44 @@ const DESKTOP_OPS = new Set([
     // ملخص اليومية: استعلام مسجَّل في Parity3_OpHandler.DaySummary.cs
     'reports.daySummary.get',
     // ربح السيارات: استعلام مسجَّل في Parity3_OpHandler.LoadProfit.cs
-    'vehicle.loadProfit.list'
+    'vehicle.loadProfit.list',
+    // ===== شاشات البيانات الأساسية والأمانة والإقفال والمستخدمين والأرشيف =====
+    // كل أمر هنا اتقرأ من ملف التسجيل على الكمبيوتر بنفس السطر المكتوب جانبه:
+    'master.item.save',        // Parity3_OpHandler.MasterData.cs:313
+    'master.toggleActive',     // Parity3_OpHandler.MasterData.cs:380
+    'master.delete',           // Parity3_OpHandler.MasterData.cs:413
+    'master.grade.add',        // Parity3_OpHandler.MasterData.cs:456
+    'master.grade.delete',     // Parity3_OpHandler.MasterData.cs:463
+    'master.crate.save',       // Parity3_OpHandler.MasterData.cs:472
+    'master.crate.delete',     // Parity3_OpHandler.MasterData.cs:489
+    'master.import',           // Parity3_OpHandler.MasterData.cs:498
+    'master.grade.list',       // Parity3_OpHandler.MasterData.cs:104 (RegisterQuery)
+    'master.crate.list',       // Parity3_OpHandler.MasterData.cs:106 (RegisterQuery)
+    'master.importTemplate',   // Parity3_OpHandler.GapRound2.cs:35 (RegisterQuery)
+    'vehicle.delete',          // Parity3_OpHandler.Parity1.cs:393
+    'cash.inject',             // Parity3_OpHandler.Batch11.cs:91
+    'deleted.restore',         // البوابة فتحته؛ التسجيل على الكمبيوتر في نسخة النشر (الموبايل بيستخدمه)
+    'fiscal.years',            // Parity3_OpHandler.Closing.cs:41 (RegisterQuery)
+    'fiscal.closeMonth',       // Parity3_OpHandler.Closing.cs:78
+    'fiscal.closeYear',        // Parity3_OpHandler.Closing.cs:86
+    'fiscal.reopen',           // Parity3_OpHandler.Closing.cs:117
+    'day.close',               // Parity3_OpHandler.Group2.cs:302
+    'day.reopen',              // Parity3_OpHandler.Group2.cs:259
+    'user.list',               // Parity3_OpHandler.Parity5.cs:410 (RegisterQuery)
+    'user.save',               // Parity3_OpHandler.Parity5.cs:433
+    'user.setActive',          // Parity3_OpHandler.Parity5.cs:517
+    'user.delete',             // Parity3_OpHandler.Parity5.cs:528
+    'archive.restoreInvoice',  // Parity3_OpHandler.Group2.cs:204
+    'archive.restoreLoad',     // Parity3_OpHandler.Group2.cs:209
+    'archive.restoreCollection', // Parity3_OpHandler.Group2.cs:214
+    'archive.restoreExpense',  // Parity3_OpHandler.Group2.cs:219
+    'backup.runArchive',       // Parity3_OpHandler.Group2.cs:247
+    'bank.list',               // Parity3_OpHandler.Banking.cs:15 (RegisterQuery)
+    'check.list',              // Parity3_OpHandler.Banking.cs:31 (RegisterQuery)
+    'costCenter.list',         // Parity3_OpHandler.Banking.cs:50 (RegisterQuery)
+    'bank.add',                // Parity3_OpHandler.Banking.cs:52
+    'costCenter.add',          // Parity3_OpHandler.Banking.cs:167
+    'employee.list'            // Parity3_OpHandler.Parity5.cs:230 (RegisterQuery)
 ]);
 
 const USERS_A = [

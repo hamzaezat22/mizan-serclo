@@ -46,7 +46,11 @@ __store.set(`agency:${KEY}`, {
         { Id: 1, ReceiptNo: 'R1', Date: '2026-12-21', Customer: 'تاجر أ', Amount: 500, PaymentMethod: 'نقدي (كاش)', Notes: 'سداد', CreatedBy: 'admin' },
         { Id: 2, ReceiptNo: 'R2', Date: '2026-12-21', Customer: 'عميل نقدي', Amount: 300, PaymentMethod: 'نقدي (كاش)', Notes: '', CreatedBy: 'admin' },
     ],
-    expenses: [], purchases: [], crates: [], floor_stock: [], loads: [], bank_accounts: [], weighbridge_tickets: [],
+    expenses: [], purchases: [], crates: [], bank_accounts: [], weighbridge_tickets: [],
+    // سيارة أمانة + باقي بضاعتها: الشاشة بتبني كروت السيارات من الاتنين مع بعض،
+    // والكارت بيستخدم دوال السيرفر (fm/fm0) مش دوال السكربت، فأي استخدام غلط بيفجّر /app.
+    loads: [{ Id: 1, Date: '2026-12-20', Vehicle: '5412 نقل', Supplier: 'مورد أ', Item: 'طماطم', QtyIn: 50, WeightIn: 1250, Freight: 300, FreightType: 'fixed', Commission: 5, CommissionType: 'percent', IsSettled: false }],
+    floor_stock: [{ LoadKey: 'مورد أ | 5412 نقل | 2026-12-20', Item: 'طماطم', Vehicle: '5412 نقل', Supplier: 'مورد أ', QtyRemaining: 20, WeightRemaining: 500 }],
     // لقطة فيها شيك واحد بس «تحت التحصيل» — الشيك التاني لازم يجي من المرجعيات
     checks: [{ Id: 1, CheckNo: 'CH-1', DueDate: '2026-12-30', Payee: 'مورد أ', Amount: 500, Status: 'under_collection' }],
     settings: {},
@@ -243,6 +247,31 @@ function req(method, path, body, headers = {}) {
     ok('حفظ العميل عليه علم master.customer.save', html.includes('data-write="master.customer.save"'));
     ok('استرجاع المحذوف مربوط بـ deleted.restore', html.includes('data-write="deleted.restore"'));
     ok('حركة الدرج مربوطة بـ cash.inject', html.includes('data-write="cash.inject"'));
+
+    /* ===== كروت سيارات الأمانة (المصدر: loads + floor_stock) ===== */
+    ok('كارت السيارة ظهر باسم السيارة والمورد', html.includes('5412 نقل') && html.includes('مورد أ'));
+    ok('عدّاد السيارات المفتوحة موجود', html.includes('سيارة مفتوحة'));
+    ok('الكارت بيوري الوارد والمتبقي بأرقام السيرفر', html.includes('الوارد:') && html.includes('المتبقي:'));
+
+    /* ===== البنوك والشيكات ومراكز التكلفة ===== */
+    ['دورة الشيكات وأوراق القبض', 'الحسابات البنكية والمحافظ', 'مراكز التكلفة والمشاريع'].forEach(t => {
+        ok('تبويب البنوك: ' + t, html.includes(t));
+    });
+    ['رقم الشيك', 'البنك المسحوب عليه', 'العميل / الساحب', 'تاريخ الاستحقاق'].forEach(t => {
+        ok('أعمدة الشيكات: ' + t, html.includes(t));
+    });
+    ['BANK_LIST', 'CHECK_LIST', 'COSTCENTER_LIST'].forEach(t => {
+        ok('البنوك مربوطة بأوامر الكمبيوتر: ' + t, html.includes(t));
+    });
+
+    /* ===== المصروفات والمشتريات ===== */
+    ['طريقة الصرف', 'مركز التكلفة'].forEach(t => {
+        ok('أعمدة المصروفات: ' + t, html.includes(t));
+    });
+    ['البند / الصنف والبيان', 'القيمة الإجمالية', 'المدفوع نقداً', 'المتبقي آجل'].forEach(t => {
+        ok('أعمدة المشتريات: ' + t, html.includes(t));
+    });
+    ok('كشف رواتب الموظفين موجود ومربوط بأمر الكمبيوتر', html.includes('كشف رواتب الموظفين') && html.includes('PAYROLL_LIST'));
 
     /* ===== الحماية ===== */
     const noSession = await req('GET', '/app?key=' + encodeURIComponent(KEY));
